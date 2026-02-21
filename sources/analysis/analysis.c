@@ -6,25 +6,25 @@ static BlockVector cache = {NULL, 0, 0};
 void
 add_to_cache(BasicBlock *bb)
 {
-    if (cache.size >= cache.capacity)
+	if (cache.size >= cache.capacity)
 	{
-        cache.capacity = cache.capacity == 0 ? 16 : cache.capacity * 2;
-        cache.items = realloc(cache.items, sizeof(BasicBlock*) * cache.capacity);
-    }
-    cache.items[cache.size++] = bb;
+		cache.capacity = cache.capacity == 0 ? 16 : cache.capacity * 2;
+		cache.items = realloc(cache.items, sizeof(BasicBlock*) * cache.capacity);
+	}
+	cache.items[cache.size++] = bb;
 }
 
 BasicBlock*
 find_in_cache(ZyanU64 addr)
 {
-    for (size_t i = 0; i < cache.size; i++)
+	for (size_t i = 0; i < cache.size; i++)
 	{
-        if (cache.items[i]->original_addr == addr)
+		if (cache.items[i]->original_addr == addr)
 		{
-            return cache.items[i];
-        }
-    }
-    return NULL;
+			return cache.items[i];
+		}
+	}
+	return NULL;
 }
 
 void
@@ -38,66 +38,66 @@ clear_cache(void)
 void
 compute_block_registers(BasicBlock* bb)
 {
-    if (!bb) return;
+	if (!bb) return;
 
-    uint32_t current_read = 0;  // Ce que le bloc "consomme" (GEN)
-    uint32_t current_write = 0; // Ce que le bloc "tue" (KILL)
+	uint32_t current_read = 0;  // Ce que le bloc "consomme" (GEN)
+	uint32_t current_write = 0; // Ce que le bloc "tue" (KILL)
 
-    for (size_t i = 0; i < bb->meta_count; i++)
-    {
-        MetaInstruction* meta = &bb->meta[i];
+	for (size_t i = 0; i < bb->meta_count; i++)
+	{
+		MetaInstruction* meta = &bb->meta[i];
 
-        // 1. Détecter les lectures "pures" (GEN)
-        // On ne compte un registre comme "lu" par le bloc QUE s'il n'a pas 
-        // encore été écrit par une instruction précédente du MÊME bloc.
-        uint32_t read_before_write = meta->used_regs_mask & ~current_write;
-        current_read |= read_before_write;
+		// 1. Détecter les lectures "pures" (GEN)
+		// On ne compte un registre comme "lu" par le bloc QUE s'il n'a pas 
+		// encore été écrit par une instruction précédente du MÊME bloc.
+		uint32_t read_before_write = meta->used_regs_mask & ~current_write;
+		current_read |= read_before_write;
 
-        // 2. Accumuler les écritures (KILL)
-        // Tout registre écrit devient "mort" pour les instructions précédentes.
-        current_write |= meta->modified_regs_mask;
-    }
+		// 2. Accumuler les écritures (KILL)
+		// Tout registre écrit devient "mort" pour les instructions précédentes.
+		current_write |= meta->modified_regs_mask;
+	}
 
-    bb->regs_read = current_read;   // Le set "GEN"
-    bb->regs_write = current_write; // Le set "KILL"
+	bb->regs_read = current_read;   // Le set "GEN"
+	bb->regs_write = current_write; // Le set "KILL"
 }
 
 void
 analyze_liveness(Vector* all_blocks)
 {
-    bool changed = true;
-    while (changed)
-    {
-        changed = false;
-        
-        // On parcourt tous les blocs du graphe
-        for (size_t i = 0; i < vector_size(all_blocks); i++)
-        {
-            BasicBlock* bb = vector_get(all_blocks, i);
-            
-            uint32_t old_live_out = bb->live_out;
-            uint32_t new_live_out = 0;
+	bool changed = true;
+	while (changed)
+	{
+		changed = false;
+		
+		// On parcourt tous les blocs du graphe
+		for (size_t i = 0; i < vector_size(all_blocks); i++)
+		{
+			BasicBlock* bb = vector_get(all_blocks, i);
+			
+			uint32_t old_live_out = bb->live_out;
+			uint32_t new_live_out = 0;
 
-            // 1. LIVE-OUT : Ce qui est vivant à la sortie, c'est ce qui est 
-            // vivant à l'entrée des successeurs
-            if (bb->target)
-                new_live_out |= bb->target->live_in;
-            if (bb->fallthrough)
-                new_live_out |= bb->fallthrough->live_in;
+			// 1. LIVE-OUT : Ce qui est vivant à la sortie, c'est ce qui est 
+			// vivant à l'entrée des successeurs
+			if (bb->target)
+				new_live_out |= bb->target->live_in;
+			if (bb->fallthrough)
+				new_live_out |= bb->fallthrough->live_in;
 
-            bb->live_out = new_live_out;
+			bb->live_out = new_live_out;
 
-            // 2. LIVE-IN : Ce qui est vivant à l'entrée de ce bloc
-            // Formule : GEN | (LIVE_OUT & ~KILL)
-            uint32_t new_live_in = bb->regs_read | (bb->live_out & ~bb->regs_write);
+			// 2. LIVE-IN : Ce qui est vivant à l'entrée de ce bloc
+			// Formule : GEN | (LIVE_OUT & ~KILL)
+			uint32_t new_live_in = bb->regs_read | (bb->live_out & ~bb->regs_write);
 
-            if (new_live_in != bb->live_in)
-            {
-                bb->live_in = new_live_in;
-                changed = true;
-            }
-        }
-    }
+			if (new_live_in != bb->live_in)
+			{
+				bb->live_in = new_live_in;
+				changed = true;
+			}
+		}
+	}
 }
 
 uint32_t
@@ -151,15 +151,18 @@ fill_meta_instruction(MetaInstruction *meta, ZydisDecodedInstruction *instr, Zyd
 			if (bit == 0) continue;
 
 			// Action de lecture
-			if (op->actions & ZYDIS_OPERAND_ACTION_READ) {
+			if (op->actions & ZYDIS_OPERAND_ACTION_READ)
+			{
 				// On n'ajoute pas en lecture si c'est un XOR d'initialisation
-				if (!is_zeroing_xor) {
+				if (!is_zeroing_xor)
+				{
 					meta->used_regs_mask |= bit;
 				}
 			}
-			
+
 			// Action d'écriture
-			if (op->actions & ZYDIS_OPERAND_ACTION_WRITE) {
+			if (op->actions & ZYDIS_OPERAND_ACTION_WRITE)
+			{
 				meta->modified_regs_mask |= bit;
 			}
 		}
@@ -260,56 +263,57 @@ build_block_recursive(uint8_t *payload, size_t size, ZyanU64 start_offset)
 void 
 collect_recursive(BasicBlock* bb, Vector* all_blocks)
 {
-    if (!bb) return;
+	if (!bb) return;
 
-    // On vérifie si on a déjà ajouté ce bloc au vecteur
-    // (Tu peux utiliser ta fonction cmp_basic_block ici)
-    for (size_t i = 0; i < vector_size(all_blocks); i++)
+	// On vérifie si on a déjà ajouté ce bloc au vecteur
+	// (Tu peux utiliser ta fonction cmp_basic_block ici)
+	for (size_t i = 0; i < vector_size(all_blocks); i++)
 	{
-        if (vector_get(all_blocks, i) == bb) return;
-    }
+		if (vector_get(all_blocks, i) == bb) return;
+	}
 
-    // On ajoute le bloc actuel
-    vector_push_back(all_blocks, bb);
+	// On ajoute le bloc actuel
+	vector_push_back(all_blocks, bb);
 
-    // On va voir les voisins
-    collect_recursive(bb->target, all_blocks);
-    collect_recursive(bb->fallthrough, all_blocks);
+	// On va voir les voisins
+	collect_recursive(bb->target, all_blocks);
+	collect_recursive(bb->fallthrough, all_blocks);
 }
 
 // Fonction "façade" plus simple à appeler
 Vector*
 get_all_blocks_from_graph(BasicBlock* root)
 {
-    Vector* all_blocks = vector_new(sizeof(BasicBlock*), 0);
-    collect_recursive(root, all_blocks);
-    return all_blocks;
+	Vector* all_blocks = vector_new(sizeof(BasicBlock*), 0);
+	collect_recursive(root, all_blocks);
+	return all_blocks;
 }
 
 void
 analyze_payload(uint8_t* data, size_t length)
 {
 	// 1. Construction du graphe (ton code actuel)
-    BasicBlock* entry_bb = build_block_recursive(data, length, 0);
+	BasicBlock* entry_bb = build_block_recursive(data, length, 0);
 
-    // 2. Récupérer TOUS les blocs uniques dans un Vector
-    // On réutilise ton cache global ou on fait un petit parcours
-    Vector* all_blocks = get_all_blocks_from_graph(entry_bb);
+	// 2. Récupérer TOUS les blocs uniques dans un Vector
+	// On réutilise ton cache global ou on fait un petit parcours
+	Vector* all_blocks = get_all_blocks_from_graph(entry_bb);
 
-    // 3. Analyser les registres GEN/KILL pour CHAQUE bloc (le calcul local)
-    for (size_t i = 0; i < vector_size(all_blocks); i++) {
-        compute_block_registers(vector_get(all_blocks, i));
-    }
+	// 3. Analyser les registres GEN/KILL pour CHAQUE bloc (le calcul local)
+	for (size_t i = 0; i < vector_size(all_blocks); i++)
+	{
+		compute_block_registers(vector_get(all_blocks, i));
+	}
 
-    // 4. Analyser la Liveness (la propagation globale dont je parlais)
-    analyze_liveness(all_blocks);
+	// 4. Analyser la Liveness (la propagation globale dont je parlais)
+	analyze_liveness(all_blocks);
 
-    // 5. Affichage final
-    ZydisFormatter formatter;
-    ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
-    print_graph_cfg(&formatter, entry_bb, "ENTRY");
+	// 5. Affichage final
+	ZydisFormatter formatter;
+	ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
+	print_graph_cfg(&formatter, entry_bb, "ENTRY");
 
 	print_graph_registers(entry_bb);
-    
-    vector_delete(all_blocks);
+	
+	vector_delete(all_blocks);
 }

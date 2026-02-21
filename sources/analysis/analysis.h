@@ -41,9 +41,9 @@ typedef struct BasicBlock {
 	bool is_fallthrough_loop_back;
 
 	uint32_t regs_read;
-    uint32_t regs_write;
-    uint32_t live_in;
-    uint32_t live_out;
+	uint32_t regs_write;
+	uint32_t live_in;
+	uint32_t live_out;
 } BasicBlock;
 
 typedef struct {

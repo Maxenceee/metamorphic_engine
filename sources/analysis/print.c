@@ -2,10 +2,10 @@
 #include "vector/vector.h"
 
 static const char* REGISTER_NAMES[] = {
-    "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
-    "r8",  "r9",  "r10", "r11", "r12", "r13", "r14", "r15",
-    "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23",
-    "r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31"
+	"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+	"r8",  "r9",  "r10", "r11", "r12", "r13", "r14", "r15",
+	"r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23",
+	"r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31"
 };
 static const size_t REGISTER_COUNT = sizeof(REGISTER_NAMES) / sizeof(REGISTER_NAMES[0]);
 
@@ -65,7 +65,8 @@ cmp_basic_block(void *a, void *b)
 void
 print_indent(size_t depth)
 {
-	for (size_t i = 0; i < depth; i++) {
+	for (size_t i = 0; i < depth; i++)
+	{
 		printf("    ");
 	}
 }
@@ -84,7 +85,8 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 
 		printf("|   \033[36m%04" PRIx64 "\033[0m: ", current_addr);
 
-		for (int b = 0; b < current->instr.length; b++) {
+		for (int b = 0; b < current->instr.length; b++)
+		{
 			printf("\033[90m%02X\033[0m ", current->raw_bytes[b]);
 		}
 
@@ -111,7 +113,8 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 				ZyanConstCharPointer value;
 				ZydisFormatterTokenGetValue(token, &type, &value);
 
-				switch (type) {
+				switch (type)
+				{
 					case ZYDIS_TOKEN_MNEMONIC:      printf("\033[1;37m%s\033[0m", value); break;
 					case ZYDIS_TOKEN_REGISTER:      printf("\033[33m%s\033[0m", value);   break;
 					case ZYDIS_TOKEN_IMMEDIATE:     printf("\033[32m%s\033[0m", value);   break;
@@ -172,12 +175,16 @@ print_graph_visual(Vector* cache, ZydisFormatter* formatter, BasicBlock* bb, siz
 		char* target_label = "JUMP TARGET";
 
 		// On regarde la dernière instruction du bloc pour déterminer le label
-		if (bb->meta_count > 0) {
+		if (bb->meta_count > 0)
+		{
 			ZyanU32 last_mnemonic = bb->meta[bb->meta_count - 1].instr.mnemonic;
 			
-			if (last_mnemonic == ZYDIS_MNEMONIC_CALL) {
+			if (last_mnemonic == ZYDIS_MNEMONIC_CALL)
+			{
 				target_label = "CALL TARGET";
-			} else if (bb->fallthrough) { 
+			}
+			else if (bb->fallthrough)
+			{ 
 				// S'il y a un target ET un fallthrough, c'est un saut conditionnel (Jcc)
 				target_label = "JUMP (TRUE)";
 			}
