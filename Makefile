@@ -14,14 +14,14 @@ OBJS_ASM		=	$(patsubst $(SOURCES_DIR)%.asm, $(OBJ_DIR)%.o, $(SRCS_ASM))
 DEPS		=	$(OBJS:.o=.d)
 
 HEADERS_DIR		=	includes
-HEADERS			=	$(shell find $(HEADERS_DIR) -name "*.h") 
+HEADERS			=	$(shell find $(HEADERS_DIR) -name "*.h") $(shell find $(SOURCES_DIR) -name "*.h")
 
 CC				=	gcc
 ASM				=	nasm
 RM				=	rm -f
 CXXFLAGS		=	-g3 #-Wall -Wextra -Werror
 DEPSFLAG		=	-MMD -MP
-CFLAGS			=	-I $(HEADERS_DIR) -I $(ZYDIS_DIR)/include -I $(ZYDIS_DIR)/dependencies/zycore/include $(CXXFLAGS)
+CFLAGS			=	-I $(HEADERS_DIR) -I $(SOURCES_DIR) -I $(ZYDIS_DIR)/include -I $(ZYDIS_DIR)/dependencies/zycore/include $(CXXFLAGS)
 
 ifeq ($(shell uname), Darwin)
 	ASMFLAGS	=	-f macho64 -D __APPLE__
