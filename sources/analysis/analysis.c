@@ -214,23 +214,72 @@ print_indent(size_t depth)
 void
 print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 {
-    ZyanUSize offset = 0;
-    MetaInstruction* current = bb->meta;
+	MetaInstruction* current = bb->meta;
+	ZyanU64 current_addr = bb->original_addr;
 
-    while (current && current < bb->meta + bb->meta_count)
+	// Buffer pour stocker les tokens (256 octets suffisent largement pour une instruction x86)
+	uint8_t token_buffer[256]; 
+
+	for (size_t i = 0; i < bb->meta_count; i++)
 	{
-        print_indent(depth);
-        printf("|   %04" PRIx64 ": ", offset);
+		print_indent(depth);
+		
+		// 1. ADRESSE (Cyan)
+		printf("|   \033[36m%04" PRIx64 "\033[0m: ", current_addr);
 
-        char buffer[256];
-        ZydisFormatterFormatInstruction(formatter, &current->instr, current->operands,
-                                        current->instr.operand_count_visible, 
-                                        buffer, sizeof(buffer), offset, ZYAN_NULL);
-        
-        printf("%s\n", buffer);
-        offset += current->instr.length;
-        current++;
-    }
+		// 2. RAW BYTES (Gris)
+		for (int b = 0; b < current->instr.length; b++) {
+			printf("\033[90m%02X\033[0m ", current->raw_bytes[b]);
+		}
+		
+		int padding = 30 - (current->instr.length * 3);
+		for (int p = 0; p < (padding > 0 ? padding : 1); p++) printf(" ");
+
+		// 3. TOKENIZATION (Fixé ici)
+		const ZydisFormatterToken* token;
+
+		if (ZYAN_SUCCESS(ZydisFormatterTokenizeInstruction(
+            formatter, 
+            &current->instr, 
+            current->operands,
+            current->instr.operand_count_visible, 
+            token_buffer,           // void* buffer
+            sizeof(token_buffer),   // ZyanUSize length
+            current_addr,           // ZyanU64 runtime_address
+            &token,                 // ZydisFormatterTokenConst** token
+            ZYAN_NULL               // void* user_data
+        ))) 
+		{
+			while (ZYAN_TRUE) 
+			{
+				ZydisTokenType type;
+				ZyanConstCharPointer value;
+				ZydisFormatterTokenGetValue(token, &type, &value);
+
+				switch (type) {
+					case ZYDIS_TOKEN_MNEMONIC:      printf("\033[1;37m%s\033[0m", value); break;
+					case ZYDIS_TOKEN_REGISTER:      printf("\033[33m%s\033[0m", value);   break;
+					case ZYDIS_TOKEN_IMMEDIATE:     printf("\033[32m%s\033[0m", value);   break;
+					case ZYDIS_TOKEN_ADDRESS_ABS:   
+					case ZYDIS_TOKEN_DISPLACEMENT:  printf("\033[35m%s\033[0m", value);   break;
+					default:                        printf("\033[0m%s", value);           break;
+				}
+
+				if (ZYAN_FAILED(ZydisFormatterTokenNext(&token))) break;
+			}
+		} else {
+			// Fallback si la tokenisation échoue (ne devrait pas arriver)
+			char buffer[256];
+			ZydisFormatterFormatInstruction(formatter, &current->instr, current->operands,
+											current->instr.operand_count_visible, 
+											buffer, sizeof(buffer), current_addr, ZYAN_NULL);
+			printf("%s", buffer);
+		}
+
+		printf("\n");
+		current_addr += current->instr.length;
+		current++;
+	}
 }
 
 void
