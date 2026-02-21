@@ -19,7 +19,7 @@ HEADERS			=	$(shell find $(HEADERS_DIR) -name "*.h")
 CC				=	gcc
 ASM				=	nasm
 RM				=	rm -f
-CXXFLAGS		=	#-Wall -Wextra -Werror
+CXXFLAGS		=	-g3 #-Wall -Wextra -Werror
 DEPSFLAG		=	-MMD -MP
 CFLAGS			=	-I $(HEADERS_DIR) -I $(ZYDIS_DIR)/include -I $(ZYDIS_DIR)/dependencies/zycore/include $(CXXFLAGS)
 
