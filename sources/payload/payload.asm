@@ -2,13 +2,18 @@
 
 global _payload
 global _payload_size
+extern _printf, _malloc, _free
+
+section .data
+    cx_val    dq -0.7
+    cy_val    dq 0.27015
+    scale     dq 0.004
+    val_500   dq 500.0
 
 section .rodata
-    msg_start:  db "--- START METAMORPH TEST ---", 0x0a, 0
-    msg_even:   db "Counter is EVEN", 0x0a, 0
-    msg_odd:    db "Counter is ODD", 0x0a, 0
-    msg_end:    db "--- END TEST ---", 0x0a, 0
-    secret:     db "SUPER_SECRET_KEY", 0
+    fmt_init  db "[INIT] Allocating 1MB for fractal image...", 0x0a, 0
+    fmt_row   db "[LOG] Processing row: %d / 1000", 0x0a, 0
+    fmt_done  db "[FINISH] Julia set computed. Memory freed.", 0x0a, 0
 
 section .text
 
@@ -16,80 +21,133 @@ align 16
 _payload:
     push rbp
     mov rbp, rsp
+    sub rsp, 64         ; Variables locales et alignement
+
+    ; --- LOG INIT ---
+    lea rdi, [rel fmt_init]
+    xor eax, eax
+    call _printf
+
+    ; Allocation 1000x1000 pixels
+    mov rdi, 1000000
+    call _malloc
+    mov r12, rax        ; r12 = image buffer
+
+    xor r13, r13        ; Y counter
+    jmp .loop_y_check
+
+.loop_y_start:
+    ; --- LOG ROW (tous les 100 rangs pour pas trop spammer) ---
+    mov rax, r13
+    xor rdx, rdx
+    mov rcx, 100
+    div rcx
+    test rdx, rdx
+    jnz .skip_log
     
-    ; 1. Appel initial
-    lea rsi, [rel msg_start]
-    mov rdx, 29
-    call _print_msg
+    lea rdi, [rel fmt_row]
+    mov rsi, r13
+    xor eax, eax
+    call _printf
 
-    ; 2. Boucle complexe avec branchements
-    mov r12, 0          ; Notre compteur de boucle
-.main_loop:
-    ; Test de parité pour créer deux branches (JCC)
-    mov rax, r12
-    test rax, 1
-    jz .is_even
+.skip_log:
+    xor r14, r14        ; X counter
+    jmp .loop_x_check
+
+.pixel_entry:
+    ; Calcul initial zx, zy
+    cvtsi2sd xmm0, r14
+    subsd xmm0, [rel val_500]
+    mulsd xmm0, [rel scale]
+    movsd [rbp-8], xmm0 ; zx
+
+    cvtsi2sd xmm1, r13
+    subsd xmm1, [rel val_500]
+    mulsd xmm1, [rel scale]
+    movsd [rbp-16], xmm1 ; zy
+
+    mov r15, 0          ; Iterations
+    jmp .julia_test
+
+.math_step:
+    ; Spécialité Spaghetti : on utilise le FPU pour le cœur du calcul
+    fld qword [rbp-8]
+    fld st0
+    fmulp               ; zx^2
     
-.is_odd:
-    lea rsi, [rel msg_odd]
-    mov rdx, 15
-    call _print_msg
-    jmp .continue
+    fld qword [rbp-16]
+    fld st0
+    fmulp               ; zy^2
+    
+    ; On garde zy^2 sur st0, zx^2 sur st1
+    fsubr st1, st0      ; st1 = zx^2 - zy^2
+    
+    ; Calcul zy = 2*zx*zy + cy
+    fld qword [rbp-8]
+    fmul qword [rbp-16]
+    fadd st0, st0
+    fadd qword [rel cy_val]
+    fstp qword [rbp-16] ; nouveau zy
+    
+    ; nouveau zx = xtemp + cx
+    fld st1
+    fadd qword [rel cx_val]
+    fstp qword [rbp-8]
+    
+    ; Nettoyage pile FPU (st0 = zy^2 qu'on a gardé)
+    ; On l'utilise pour le test d'échappement (zx^2 + zy^2 > 4)
+    fld qword [rbp-8]
+    fmul st0, st0       ; st0 = zx^2
+    faddp               ; st0 = zx^2 + zy^2
+    
+    fld1
+    fld1
+    faddp
+    fadd st0, st0       ; st0 = 4.0
+    
+    fcomip st0, st1     ; Compare 4.0 avec le rayon
+    fstp st0            ; Vide la pile
+    
+    ja .escaped         ; Si 4.0 > rayon, on continue
+    jmp .pixel_done     ; Sinon, on a fini l'itération
 
-.is_even:
-    lea rsi, [rel msg_even]
-    mov rdx, 16
-    call _print_msg
+.julia_test:
+    inc r15
+    cmp r15, 64
+    jl .math_step
+    jmp .pixel_done
 
-.continue:
-    ; 3. Appel d'une fonction qui manipule des données
+.escaped:
+    ; On continue la boucle julia
+    jmp .julia_test
+
+.pixel_done:
+    ; Écriture dans le buffer
+    mov rax, r13
+    imul rax, 1000
+    add rax, r14
+    mov [r12 + rax], r15b
+
+    inc r14
+.loop_x_check:
+    cmp r14, 1000
+    jl .pixel_entry
+
+    inc r13
+.loop_y_check:
+    cmp r13, 1000
+    jl .loop_y_start
+
+    ; --- FINISH ---
+    lea rdi, [rel fmt_done]
+    xor eax, eax
+    call _printf
+
     mov rdi, r12
-    call _complex_math
-    
-    inc r12
-    cmp r12, 4
-    jne .main_loop
+    call _free
 
-    ; 4. Fin
-    lea rsi, [rel msg_end]
-    mov rdx, 17
-    call _print_msg
-    
+    add rsp, 64
     pop rbp
-    ret
-
-; --- Fonction : Calculs inutiles pour tester l'analyse de registres ---
-_complex_math:
-    push rbx
-    mov rax, rdi
-    imul rax, 1337      ; Multiplication
-    xor rax, 0xDEADBEEF ; Opération logique
-    mov rbx, 0x12345678
-    add rax, rbx
-    shl rax, 2          ; Shift
-    pop rbx
-    ret
-
-; --- Fonction : Wrapper de Syscall Write ---
-_print_msg:
-    ; RSI et RDX doivent être settés avant l'appel
-    mov rax, 0x2000004  ; syscall: write (macOS)
-    mov rdi, 1          ; stdout
-    syscall
-    ret
-
-; --- Fonction : Manipulation de chaîne (test LEA et loops) ---
-_xor_logic:
-    lea r8, [rel secret]
-    mov rcx, 0
-.loop_xor:
-    mov al, byte [r8 + rcx]
-    test al, al
-    jz .done
-    xor al, 0xFF        ; Mutation simple
-    inc rcx
-    jmp .loop_xor
-.done:
     ret
 
 _payload_size: dq $ - _payload

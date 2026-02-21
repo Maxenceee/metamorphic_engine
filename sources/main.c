@@ -10,15 +10,15 @@ typedef void(*payload_func_t)(void);
 int
 main(void)
 {
+	payload_func_t func = (payload_func_t)wd_payload;
+	printf("\nExecuting payload...\n");
+	func();
+
 	printf("Metamorphic Engine - Payload Analysis\n");
 	printf("Using payload located at: %p\n", wd_payload);
 	printf("Payload size: %llu bytes\n", wd_payload_size);
 
 	analyze_payload(wd_payload, wd_payload_size);
-
-	payload_func_t func = (payload_func_t)wd_payload;
-	printf("\nExecuting payload...\n");
-	func();
 
 	return 0;
 }

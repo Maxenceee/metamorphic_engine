@@ -44,64 +44,39 @@ typedef struct BasicBlock {
 	struct BasicBlock *fallthrough; // Bloc suivant si le saut n'est pas pris (JCC)
 	
 	EdgeType exit_type;
+	ZyanBool visited;
 } BasicBlock;
 
-void mutate_registers(uint8_t *data, ZydisDecodedInstruction *instr, ZydisDecodedOperand *operands, ZyanUSize offset)
-{
-	
-	// On cible : MOV REG, IMM (Opcodes 0xB8...0xBF)
-	// Ces instructions sont encodées sur 1 octet d'opcode (qui contient le reg) + 4 octets d'imm
-	if (instr->mnemonic == ZYDIS_MNEMONIC_MOV && 
-		instr->length == 5 && 
-		operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER)
-	{
+typedef struct {
+    BasicBlock **items;
+    size_t size;
+    size_t capacity;
+} BlockVector;
 
-		ZydisRegister old_reg = operands[0].reg.value;
-		
-		// On ne veut pas toucher à RAX (0x2000004) pour ne pas casser le syscall
-		if (old_reg == ZYDIS_REGISTER_EAX || old_reg == ZYDIS_REGISTER_RAX) return;
-
-		printf("   [REG-SWAP] Instruction MOV détectée à l'offset %zu\n", offset);
-
-		// Simulation : On change le registre de destination
-		// L'octet d'opcode est 0xB8 + index_du_registre
-		// 0=EAX, 1=ECX, 2=EDX, 3=EBX, 7=EDI...
-		
-		uint8_t current_reg_id = data[offset] - 0xB8;
-		uint8_t new_reg_id = 3; // On force vers EBX (pour le test)
-
-		if (current_reg_id != new_reg_id)
-		{
-			data[offset] = 0xB8 + new_reg_id;
-			printf("              Ancien Reg ID: %d -> Nouveau: %d (EBX)\n", current_reg_id, new_reg_id);
-		}
-	}
-}
+static BlockVector cache = {NULL, 0, 0};
 
 void
-mutate_mov_to_push_pop(uint8_t *data, ZydisDecodedInstruction *instr, ZyanUSize offset)
+add_to_cache(BasicBlock *bb)
 {
-	// On cible uniquement 'mov reg, imm32' (Opcodes 0xB8 à 0xBF)
-	// Ces instructions font exactement 5 octets
-	
-	if (instr->mnemonic == ZYDIS_MNEMONIC_MOV && instr->length == 5)
+    if (cache.size >= cache.capacity)
 	{
-		printf("   [MUTATION] Remplacement de MOV par PUSH/POP à l'offset %zu\n", offset);
+        cache.capacity = cache.capacity == 0 ? 16 : cache.capacity * 2;
+        cache.items = realloc(cache.items, sizeof(BasicBlock*) * cache.capacity);
+    }
+    cache.items[cache.size++] = bb;
+}
 
-		uint8_t original_imm[4];
-		memcpy(original_imm, data + offset + 1, 4); // On récupère l'immédiat (les 4 octets après l'opcode)
-		
-		uint8_t reg_index = data[offset] - 0xB8; // On identifie le registre (0=RAX, 1=RCX, etc.)
-
-		// Nouvelle séquence : 
-		// PUSH imm32 (0x68 + imm32) = 5 octets
-		// POP reg (0x58 + reg_index) = 1 octet
-		// TOTAL = 6 octets. Mince, ça dépasse de 1 octet !
-		
-		// Tentons une substitution de même taille :
-		// MOV EAX, 1  (5 octets) -> B8 01 00 00 00
-		// Parfois, on peut juste changer l'encodage pour tromper les signatures.
-	}
+BasicBlock*
+find_in_cache(ZyanU64 addr)
+{
+    for (size_t i = 0; i < cache.size; i++)
+	{
+        if (cache.items[i]->original_addr == addr)
+		{
+            return cache.items[i];
+        }
+    }
+    return NULL;
 }
 
 uint32_t
@@ -153,11 +128,17 @@ fill_meta_instruction(
 BasicBlock*
 build_block_recursive(uint8_t *payload, size_t size, ZyanU64 start_offset)
 {
+	if (start_offset >= size) return NULL;
+
+	BasicBlock *existing = find_in_cache(start_offset);
+    if (existing) return existing;
+
 	ZydisDecoder decoder;
 	ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
 
 	BasicBlock *bb = calloc(1, sizeof(BasicBlock));
     bb->original_addr = start_offset;
+	add_to_cache(bb);
 
 	MetaInstruction *meta_array = NULL;
 	size_t meta_count = 0;
@@ -173,7 +154,7 @@ build_block_recursive(uint8_t *payload, size_t size, ZyanU64 start_offset)
 		fill_meta_instruction(&meta_array[meta_count], &instr, operands, payload + offset);
 		meta_count++;
 
-		ZyanU64 current_instr_offset = offset;
+		ZyanU64 instr_absolute_addr = offset;
 		offset += instr.length;
 
 		if (instr.mnemonic == ZYDIS_MNEMONIC_RET)
@@ -182,18 +163,37 @@ build_block_recursive(uint8_t *payload, size_t size, ZyanU64 start_offset)
             break;
         }
 
-		if (instr.mnemonic == ZYDIS_MNEMONIC_CALL || instr.mnemonic == ZYDIS_MNEMONIC_JMP)
+		if (instr.mnemonic == ZYDIS_MNEMONIC_CALL)
+		{
+			ZyanU64 target_addr;
+			if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_absolute_addr, &target_addr)) && target_addr < size)
+			{
+				bb->target = build_block_recursive(payload, size, target_addr);
+			}
+			// Un CALL continue TOUJOURS sur l'instruction suivante
+			bb->fallthrough = build_block_recursive(payload, size, offset);
+			break;
+        }
+
+		if (instr.mnemonic == ZYDIS_MNEMONIC_JMP)
 		{
             ZyanU64 target_addr;
-            ZydisCalcAbsoluteAddress(&instr, &operands[0], current_instr_offset, &target_addr);
-            
-            // Récursion vers la cible
-            bb->target = build_block_recursive(payload, size, target_addr);
-            
-            // Pour un CALL, on doit aussi parser la suite du code (fallthrough) après le retour
-            if (instr.mnemonic == ZYDIS_MNEMONIC_CALL) {
-                bb->fallthrough = build_block_recursive(payload, size, offset);
+            if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_absolute_addr, &target_addr)) && target_addr < size)
+			{
+                bb->target = build_block_recursive(payload, size, target_addr);
             }
+            break; // Pas de fallthrough pour un JMP
+        }
+
+		if (instr.meta.category == ZYDIS_CATEGORY_COND_BR)
+		{
+            ZyanU64 target_addr;
+            if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_absolute_addr, &target_addr)) && target_addr < size)
+			{
+                bb->target = build_block_recursive(payload, size, target_addr);
+            }
+            // Important : On analyse aussi la suite (si la condition est fausse)
+            bb->fallthrough = build_block_recursive(payload, size, offset);
             break;
         }
 	}
@@ -238,9 +238,17 @@ print_graph_visual(ZydisFormatter* formatter, BasicBlock* bb, size_t depth, char
 {
     if (!bb) return;
 
+	if (bb->visited)
+	{
+        print_indent(depth);
+        printf("\033[1;33m+-- %s\033[0m [Addr: 0x%" PRIx64 "] \033[1;31m(LOOP BACK TO 0x%" PRIx64 ")\033[0m\n", label, bb->original_addr, bb->original_addr);
+        return;
+    }
+
+	bb->visited = ZYAN_TRUE;
+
     print_indent(depth);
-    printf("\033[1;32m+-- %s\033[0m [Addr: \033[1;34m0x%" PRIx64 "\033[0m] (%zu instrs)\n", 
-           label, bb->original_addr, bb->meta_count);
+    printf("\033[1;32m+-- %s\033[0m [Addr: \033[1;34m0x%" PRIx64 "\033[0m] (%zu instrs)\n", label, bb->original_addr, bb->meta_count);
     
     print_block_content(formatter, bb, depth);
 
