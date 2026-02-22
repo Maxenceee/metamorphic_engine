@@ -107,7 +107,7 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 			ZYAN_NULL
 		))) 
 		{
-			while (ZYAN_TRUE) 
+			while (ZYAN_TRUE)
 			{
 				ZydisTokenType type;
 				ZyanConstCharPointer value;

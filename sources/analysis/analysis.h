@@ -8,18 +8,6 @@
 #include <stdbool.h>
 #include <Zydis/Zydis.h>
 
-typedef struct MetaInstructionList {
-	ZydisDecodedInstruction instr;
-	ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
-	uint8_t raw_bytes[15];
-	uint8_t length;
-
-	uint32_t used_regs_mask;
-	uint32_t modified_regs_mask;
-
-	struct MetaInstruction *next;
-} MetaInstructionList;
-
 typedef struct MetaInstruction {
 	ZydisDecodedInstruction instr;
 	ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
