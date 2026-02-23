@@ -314,6 +314,10 @@ analyze_payload(uint8_t* data, size_t length)
 	print_graph_cfg(&formatter, entry_bb, "ENTRY");
 
 	print_graph_registers(entry_bb);
+
+	printf("----------- Mutation -----------\n");
+
+	mutate_registers(entry_bb);
 	
 	vector_delete(all_blocks);
 }

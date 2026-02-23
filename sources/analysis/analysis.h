@@ -40,8 +40,19 @@ typedef struct {
 	size_t capacity;
 } BlockVector;
 
+static const char* REGISTER_NAMES[] = {
+	"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+	"r8",  "r9",  "r10", "r11", "r12", "r13", "r14", "r15",
+	"r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23",
+	"r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31"
+};
+static const size_t REGISTER_COUNT = sizeof(REGISTER_NAMES) / sizeof(REGISTER_NAMES[0]);
+static const int REGISTER_FIRST_GENERAL_PURPOSE = 8; // R8 à R31 sont les registres généraux disponibles pour la mutation
+
 void	print_graph_cfg(ZydisFormatter* formatter, BasicBlock* bb, char* label);
 void	print_graph_registers(BasicBlock* bb);
 void	analyze_payload(uint8_t* data, size_t length);
+
+void	mutate_registers(BasicBlock *bb);
 
 #endif /* ANALYSIS_H */
