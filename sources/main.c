@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <string.h>
+#include <time.h>
 #include "payload/payload.h"
 #include "analysis/analysis.h"
 
@@ -10,6 +11,8 @@ typedef void(*payload_func_t)(void);
 int
 main(void)
 {
+	srand((unsigned int)time(NULL));
+
 	payload_func_t func = (payload_func_t)wd_payload;
 	printf("\nExecuting payload...\n");
 	func();

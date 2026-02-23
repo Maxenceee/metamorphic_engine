@@ -1,7 +1,6 @@
 #include "analysis.h"
 #include <stdlib.h>
 #include <math.h>
-#include <time.h>
 
 int
 get_new_random_reg(void)
@@ -86,7 +85,5 @@ depth_reg_finder(BasicBlock *bb)
 void
 mutate_registers(BasicBlock *bb)
 {
-	srand((unsigned int)time(NULL));
-
 	depth_reg_finder(bb);
 }
