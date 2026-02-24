@@ -71,6 +71,15 @@ depth_reg_finder(BasicBlock *bb)
 		}
 		printf("\n");
 
+		/**
+		 * Search through the children branches while the register found is :
+		 * - is in the LIVE_IN of the child block
+		 * - is not. modified in the child block (KILL)
+		 * 
+		 * For that search, store the starting block, and the ending block. Then find
+		 * a new register that is not used in the starting block, and not in the ending block.
+		 */
+
 		// printf("Original REGISTERS: ");
 		// bool first = true;
 		// for (int i = 0; i < REGISTER_COUNT; i++)
