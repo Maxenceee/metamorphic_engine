@@ -12,6 +12,7 @@ void
 depth_reg_finder(BasicBlock *bb)
 {
 	uint32_t live_in_mask = bb->live_in;
+	uint32_t live_out_mask = bb->live_out;
 	uint32_t used = 0;
 
 	for (size_t current = 0; current < bb->meta_count; current++)
@@ -51,21 +52,36 @@ depth_reg_finder(BasicBlock *bb)
 		// }
 
 		uint32_t modified_here = meta->modified_regs_mask;
+		uint32_t used_here = meta->used_regs_mask;
+
+		printf("Registers USED by this instruction %s:\n", meta->instr.mnemonic ? ZydisMnemonicGetString(meta->instr.mnemonic) : "UNKNOWN");
+		for (int i = 0; i < REGISTER_COUNT; i++)
+		{
+			if (used_here & (1 << i))
+			{
+				printf(" - [READ] REGISTER %s\n", REGISTER_NAMES[i]);
+			}
+			if (modified_here & (1 << i))
+			{
+				printf(" - [WRITE] REGISTER %s\n", REGISTER_NAMES[i]);
+			}
+		}
 
 		printf("Meta mask %x\n", modified_here);
 
-		printf("RESTERS with value born in this instruction: ");
+		printf("RESTERS with value born in this instruction:\n");
 		for (int i = 0; i < REGISTER_COUNT; i++)
 		{
 			if (modified_here & (1 << i))
 			{
-				if (!(live_in_mask & (1 << i)))
+				printf(" Analyzing register %s\n", REGISTER_NAMES[i]);
+				if (!(live_out_mask & (1 << i)))
 				{
-					printf("[BIRTH] %s, ", REGISTER_NAMES[i]);
+					printf(" - REGISTER %s used locally in this block, can be replaced in this fixed scope\n", REGISTER_NAMES[i]);
 				}
 				else
 				{
-					printf("[UPDATE] %s ", REGISTER_NAMES[i]);
+					printf(" - REGISTER %s is live after this block, deeep analysis must be done\n", REGISTER_NAMES[i]);
 				}
 			}
 		}
@@ -74,7 +90,7 @@ depth_reg_finder(BasicBlock *bb)
 		/**
 		 * Search through the children branches while the register found is :
 		 * - is in the LIVE_IN of the child block
-		 * - is not. modified in the child block (KILL)
+		 * - is not modified in the child block (KILL)
 		 * 
 		 * For that search, store the starting block, and the ending block. Then find
 		 * a new register that is not used in the starting block, and not in the ending block.
