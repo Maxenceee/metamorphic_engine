@@ -22,58 +22,79 @@ depth_reg_finder(BasicBlock *bb)
 		uint32_t new_mask = 0;
 
 		// Pour chaque registre utilisé par l'instruction
+		// for (int i = 0; i < REGISTER_COUNT; i++)
+		// {
+		// 	if (meta->used_regs_mask & (1 << i))
+		// 	{
+		// 		printf(" - Trying to replace register %s\n", REGISTER_NAMES[i]);
+
+		// 		if (!(live_in_mask & (1 << i)))
+		// 		{
+		// 			printf("  - Register %s is a candidate for replacement\n", REGISTER_NAMES[i]);
+		// 			for (int i = REGISTER_FIRST_GENERAL_PURPOSE; i < REGISTER_COUNT; i++)
+		// 			{
+		// 				int new_reg = get_new_random_reg();
+		// 				if (used & (1 << new_reg)) continue; // Si le registre est déjà utilisé, on en prend un autre
+		// 				if (new_reg == i) continue; // On ne peut pas remplacer un registre par lui-même
+		// 				if (bb->live_in & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre déjà vivant à l'entrée
+		// 				if (bb->live_out & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre vivant à la sortie
+		// 				used |= (1 << new_reg);
+		// 				new_mask |= (1 << new_reg); // Ce registre devient vivant à partir de cette instruction
+		// 			}
+		// 		}
+		// 		else
+		// 		{
+		// 			printf("  - Register %s is still needed, cannot replace\n", REGISTER_NAMES[i]);
+		// 			new_mask |= (1 << i); // Ce registre reste vivant
+		// 		}
+		// 	}
+		// }
+
+		uint32_t modified_here = meta->modified_regs_mask;
+
+		printf("Meta mask %x\n", modified_here);
+
+		printf("RESTERS with value born in this instruction: ");
 		for (int i = 0; i < REGISTER_COUNT; i++)
 		{
-			if (meta->used_regs_mask & (1 << i))
+			if (modified_here & (1 << i))
 			{
-				printf(" - Trying to replace register %s\n", REGISTER_NAMES[i]);
-
 				if (!(live_in_mask & (1 << i)))
 				{
-					printf("  - Register %s is a candidate for replacement\n", REGISTER_NAMES[i]);
-					for (int i = REGISTER_FIRST_GENERAL_PURPOSE; i < REGISTER_COUNT; i++)
-					{
-						int new_reg = get_new_random_reg();
-						if (used & (1 << new_reg)) continue; // Si le registre est déjà utilisé, on en prend un autre
-						if (new_reg == i) continue; // On ne peut pas remplacer un registre par lui-même
-						if (bb->live_in & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre déjà vivant à l'entrée
-						if (bb->live_out & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre vivant à la sortie
-						used |= (1 << new_reg);
-						new_mask |= (1 << new_reg); // Ce registre devient vivant à partir de cette instruction
-					}
+					printf("[BIRTH] %s, ", REGISTER_NAMES[i]);
 				}
 				else
 				{
-					printf("  - Register %s is still needed, cannot replace\n", REGISTER_NAMES[i]);
-					new_mask |= (1 << i); // Ce registre reste vivant
+					printf("[UPDATE] %s ", REGISTER_NAMES[i]);
 				}
 			}
 		}
-
-		printf("Original REGISTERS: ");
-		bool first = true;
-		for (int i = 0; i < REGISTER_COUNT; i++)
-		{
-			if (meta->used_regs_mask & (1 << i))
-			{
-				if (!first) printf(", ");
-				printf("\033[1;33m%s\033[0m", REGISTER_NAMES[i]);
-				first = false;
-			}
-		}
 		printf("\n");
-		printf("New REGISTERS: ");
-		first = true;
-		for (int i = 0; i < REGISTER_COUNT; i++)
-		{
-			if (new_mask & (1 << i))
-			{
-				if (!first) printf(", ");
-				printf("\033[1;32m%s\033[0m", REGISTER_NAMES[i]);
-				first = false;
-			}
-		}
-		printf("\n\n");
+
+		// printf("Original REGISTERS: ");
+		// bool first = true;
+		// for (int i = 0; i < REGISTER_COUNT; i++)
+		// {
+		// 	if (meta->used_regs_mask & (1 << i))
+		// 	{
+		// 		if (!first) printf(", ");
+		// 		printf("\033[1;33m%s\033[0m", REGISTER_NAMES[i]);
+		// 		first = false;
+		// 	}
+		// }
+		// printf("\n");
+		// printf("New REGISTERS: ");
+		// first = true;
+		// for (int i = 0; i < REGISTER_COUNT; i++)
+		// {
+		// 	if (new_mask & (1 << i))
+		// 	{
+		// 		if (!first) printf(", ");
+		// 		printf("\033[1;32m%s\033[0m", REGISTER_NAMES[i]);
+		// 		first = false;
+		// 	}
+		// }
+		// printf("\n\n");
 	}
 
 	if (bb->target && bb->is_target_loop_back == false)
