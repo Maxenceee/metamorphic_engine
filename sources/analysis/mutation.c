@@ -2,25 +2,24 @@
 #include <stdlib.h>
 #include <math.h>
 
-// If x86 PAX extensions are supported, we have more registers
-// available for mutation (R8-R31), otherwise we are limited to R8-R15.
-#ifdef WD_x86_PAX_EXTENTION_SUPPORT
-#define MAX_COMMON_REGISTERS 32
-#else
-#define MAX_COMMON_REGISTERS 16
-#endif /* WD_PAX_x86_EXTENTION_SUPPORT */
-
 ZydisRegister
-get_new_random_zydis_reg(void)
+get_reg_from_mask_bit(uint32_t bit_index)
 {
-    ZydisRegister reg;
-    do
+	// On s'assure que l'index est dans la plage des GPR (0-15)
+	if (bit_index >= MAX_COMMON_REGISTERS) 
 	{
-        reg = (ZydisRegister)(ZYDIS_REGISTER_RAX + (rand() % MAX_COMMON_REGISTERS));
-    }
-	while (reg == ZYDIS_REGISTER_RSP || reg == ZYDIS_REGISTER_RBP);
+		return ZYDIS_REGISTER_NONE;
+	}
 
-    return reg;
+	// On repart de la base RAX (ID 0 dans ton masque) 
+	// pour retrouver l'ID Zydis correct
+	return (ZydisRegister)(ZYDIS_REGISTER_RAX + bit_index);
+}
+
+int
+get_new_random_reg(void)
+{
+    return REGISTER_FIRST_GENERAL_PURPOSE + rand() % (REGISTER_COUNT - REGISTER_FIRST_GENERAL_PURPOSE);
 }
 
 void
@@ -59,38 +58,42 @@ depth_reg_finder(BasicBlock *bb)
 		}
 	}
 
-	for (ZydisRegister reg_idx = ZYDIS_REG_START; reg_idx <= ZYDIS_REG_END; reg_idx++)
+	for (int bit_idx = REGISTER_FIRST_GENERAL_PURPOSE; bit_idx < REGISTER_COUNT; bit_idx++)
 	{
-		int bit_pos = reg_idx - ZYDIS_REG_START;
+		if (local_usage_mask & (1 << bit_idx))
+        {
+            ZydisRegister old_reg_zydis = get_reg_from_mask_bit(bit_idx);
+            ZydisRegister new_reg_zydis = ZYDIS_REGISTER_NONE;
+            int new_bit_pos = 0;
+            int attempts = 0;
 
-		if (local_usage_mask & (1 << bit_pos))
-		{
-			ZydisRegister new_reg_zydis = ZYDIS_REGISTER_NONE;
-			int new_bit_pos = 0;
-        	int attempts = 0;
+            do {
+                new_bit_pos = rand() % 16; // On pioche dans les 16 GPR
+                // On évite RSP (4) et RBP (5) pour la stabilité si nécessaire
+                if (new_bit_pos == 4 || new_bit_pos == 5) continue; 
 
-			do
-			{
-				new_reg_zydis = get_new_random_zydis_reg(); 
-            	new_bit_pos = new_reg_zydis - ZYDIS_REG_START;
-           		attempts++;
-			}
-			while (attempts < 100 && (
-				bb->live_in & (1 << new_bit_pos) ||
-				bb->live_out & (1 << new_bit_pos) ||
-				bb->regs_read & (1 << new_bit_pos) ||
-				bb->regs_write & (1 << new_bit_pos) ||
-				(new_reg_zydis == reg_idx) ||
-				(used_as_replacement & (1 << new_bit_pos))
-			));
-			if (attempts >= 100)
-			{
-				printf("   - Failed to find a new register for %s after 100 attempts, skipping replacement for this register.\n", REGISTER_NAMES[reg_idx]);
-				continue;
-			}
-			printf("   - Replacing %s with %s\n", REGISTER_NAMES[bit_pos], ZydisRegisterGetString(new_reg_zydis));
-			bb->local_rename_map[reg_idx] = new_reg_zydis;
-			used_as_replacement |= (1 << new_bit_pos);
+                new_reg_zydis = get_reg_from_mask_bit(new_bit_pos);
+                attempts++;
+            } while (attempts < 100 && (
+                (bb->live_in | bb->live_out | bb->regs_read | bb->regs_write) & (1 << new_bit_pos) ||
+                (new_bit_pos == bit_idx) ||
+                (used_as_replacement & (1 << new_bit_pos))
+            ));
+
+            if (attempts >= 100) {
+                printf("   - Failed to find a new register for %s\n", ZydisRegisterGetString(old_reg_zydis));
+                continue;
+            }
+
+            // AFFICHAGE SÉCURISÉ
+            printf("   - Replacing %s with %s\n", 
+                   ZydisRegisterGetString(old_reg_zydis), 
+                   ZydisRegisterGetString(new_reg_zydis));
+
+            // STOCKAGE : On indexe par l'ID Zydis pour que l'afficheur le trouve !
+            bb->local_rename_map[old_reg_zydis] = new_reg_zydis;
+            
+            used_as_replacement |= (1 << new_bit_pos);
 		}
 	}
 

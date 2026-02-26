@@ -46,7 +46,7 @@ typedef struct BasicBlock {
 
 	// Rename tavle for 'in-block' register mutation,
 	// mapping original register index to new register index (or -1 if not replaced)
-	int local_rename_map[REGISTER_COUNT];
+	ZydisRegister local_rename_map[ZYDIS_REGISTER_MAX_VALUE];
 } BasicBlock;
 
 typedef struct {
@@ -60,5 +60,15 @@ void	print_graph_registers(BasicBlock* bb);
 void	analyze_payload(uint8_t* data, size_t length);
 
 void	mutate_registers(BasicBlock *bb);
+
+// If x86 PAX extensions are supported, we have more registers
+// available for mutation (R8-R31), otherwise we are limited to R8-R15.
+#ifdef WD_x86_PAX_EXTENTION_SUPPORT
+#define MAX_COMMON_REGISTERS 32
+#else
+#define MAX_COMMON_REGISTERS 16
+#endif /* WD_PAX_x86_EXTENTION_SUPPORT */
+
+ZydisRegister	get_reg_from_mask_bit(uint32_t bit_index);
 
 #endif /* ANALYSIS_H */
