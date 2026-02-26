@@ -62,129 +62,174 @@ print_indent(size_t depth)
 		printf("    ");
 	}
 }
+
 static void
 render_tokens(BasicBlock* bb, MetaInstruction* meta, const ZydisFormatterToken* token, bool is_mutation_line, bool show_new_reg)
 {
-    const ZydisFormatterToken* t = token;
-    while (ZYAN_TRUE)
-    {
-        ZydisTokenType type;
-        ZyanConstCharPointer value;
-        ZydisFormatterTokenGetValue(t, &type, &value);
+	const ZydisFormatterToken* t = token;
 
-        switch (type)
-        {
-            case ZYDIS_TOKEN_MNEMONIC:      printf("\033[1;37m%s\033[0m", value); break;
-            case ZYDIS_TOKEN_REGISTER: {
-                ZydisRegister actual_reg = ZYDIS_REGISTER_NONE;
-                // Identification du registre
-                for (int i = 0; i < meta->instr.operand_count_visible; i++) {
-                    if (meta->operands[i].type == ZYDIS_OPERAND_TYPE_REGISTER) {
-                        ZydisRegister r = meta->operands[i].reg.value;
-                        const char* name = ZydisRegisterGetString(r);
-                        if (name && strcmp(name, value) == 0) {
-                            actual_reg = r;
-                            break;
-                        }
-                    }
-                }
+	while (ZYAN_TRUE)
+	{
+		ZydisTokenType type;
+		ZyanConstCharPointer value;
+		ZydisFormatterTokenGetValue(t, &type, &value);
 
-                ZydisRegister renamed_to = ZYDIS_REGISTER_NONE;
-                if (actual_reg != ZYDIS_REGISTER_NONE) {
-                    ZydisRegister canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, actual_reg);
-                    renamed_to = bb->local_rename_map[canonical];
-                }
+		switch (type)
+		{
+			case ZYDIS_TOKEN_MNEMONIC: {
+				if (show_new_reg)
+					printf("\033[1;90m%s\033[0m", value);
+				else
+					printf("\033[1;37m%s\033[0m", value);
+				break;
+			}
+			case ZYDIS_TOKEN_REGISTER: {
+				ZydisRegister actual_reg = ZYDIS_REGISTER_NONE;
+				// Identification du registre
+				for (int i = 0; i < meta->instr.operand_count_visible; i++)
+				{
+					if (meta->operands[i].type == ZYDIS_OPERAND_TYPE_REGISTER)
+					{
+						ZydisRegister r = meta->operands[i].reg.value;
+						const char* name = ZydisRegisterGetString(r);
+						if (name && strcmp(name, value) == 0)
+						{
+							actual_reg = r;
+							break;
+						}
+					}
+				}
 
-                // Affichage selon le contexte (Mutation ou Normal)
-                if (is_mutation_line && renamed_to != ZYDIS_REGISTER_NONE && renamed_to != actual_reg) {
-                    if (show_new_reg) printf("\033[42;30m%s\033[0m", ZydisRegisterGetString(renamed_to));
-                    else              printf("\033[41;37m%s\033[0m", value);
-                } else {
-                    printf("\033[33m%s\033[0m", value);
-                }
-                break;
-            }
-            case ZYDIS_TOKEN_IMMEDIATE:     printf("\033[32m%s\033[0m", value);   break;
-            case ZYDIS_TOKEN_ADDRESS_ABS:   
-            case ZYDIS_TOKEN_DISPLACEMENT:  printf("\033[35m%s\033[0m", value);   break;
-            default:                        printf("\033[0m%s", value);           break;
-        }
+				ZydisRegister renamed_to = ZYDIS_REGISTER_NONE;
+				if (actual_reg != ZYDIS_REGISTER_NONE)
+				{
+					ZydisRegister canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, actual_reg);
+					renamed_to = bb->local_rename_map[canonical];
+				}
 
-        if (ZYAN_FAILED(ZydisFormatterTokenNext(&t))) break;
-    }
+				// Affichage selon le contexte (Mutation ou Normal)
+				if (is_mutation_line && renamed_to != ZYDIS_REGISTER_NONE && renamed_to != actual_reg)
+				{
+					if (show_new_reg)
+						printf("\033[42;30m%s\033[0m", ZydisRegisterGetString(renamed_to));
+					else
+						printf("\033[41;37m%s\033[0m", value);
+				}
+				else
+				{
+					printf("\033[33m%s\033[0m", value);
+				}
+				break;
+			}
+			case ZYDIS_TOKEN_IMMEDIATE:
+				printf("\033[32m%s\033[0m", value);
+				break;
+			case ZYDIS_TOKEN_ADDRESS_ABS:   
+			case ZYDIS_TOKEN_DISPLACEMENT:
+				printf("\033[35m%s\033[0m", value);
+				break;
+			default:
+				printf("\033[0m%s", value);
+				break;
+		}
+
+		if (ZYAN_FAILED(ZydisFormatterTokenNext(&t)))
+			break;
+	}
 }
 
 void
 print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 {
-    MetaInstruction* current = bb->meta;
-    ZyanU64 current_addr = bb->original_addr;
-    uint8_t token_buffer[256]; 
+	MetaInstruction* current = bb->meta;
+	ZyanU64 current_addr = bb->original_addr;
+	uint8_t token_buffer[256]; 
 
-    for (size_t i = 0; i < bb->meta_count; i++)
-    {
-        const ZydisFormatterToken* token;
-        bool has_mutation = false;
+	for (size_t i = 0; i < bb->meta_count; i++)
+	{
+		const ZydisFormatterToken* token;
+		bool has_mutation = false;
 
-        if (ZYAN_SUCCESS(ZydisFormatterTokenizeInstruction(formatter, &current->instr, current->operands,
-            current->instr.operand_count_visible, token_buffer, sizeof(token_buffer), current_addr, &token, ZYAN_NULL))) 
-        {
-            // Scan pour détecter si on doit faire un diff
-            const ZydisFormatterToken* scan = token;
-            while (ZYAN_TRUE) {
-                ZydisTokenType type; ZyanConstCharPointer val;
-                ZydisFormatterTokenGetValue(scan, &type, &val);
-                if (type == ZYDIS_TOKEN_REGISTER) {
-                    for (int o = 0; o < current->instr.operand_count_visible; o++) {
-                        if (current->operands[o].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-                            strcmp(ZydisRegisterGetString(current->operands[o].reg.value), val) == 0) {
-                            ZydisRegister cano = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, current->operands[o].reg.value);
-                            if (bb->local_rename_map[cano] != ZYDIS_REGISTER_NONE && bb->local_rename_map[cano] != current->operands[o].reg.value)
-                                { has_mutation = true; break; }
-                        }
-                    }
-                }
-                if (has_mutation || ZYAN_FAILED(ZydisFormatterTokenNext(&scan))) break;
-            }
+		if (ZYAN_SUCCESS(ZydisFormatterTokenizeInstruction(formatter, &current->instr, current->operands,
+			current->instr.operand_count_visible, token_buffer, sizeof(token_buffer), current_addr, &token, ZYAN_NULL))) 
+		{
+			// Scan pour détecter si on doit faire un diff
+			const ZydisFormatterToken* scan = token;
+			while (ZYAN_TRUE)
+			{
+				ZydisTokenType type; ZyanConstCharPointer val;
+				ZydisFormatterTokenGetValue(scan, &type, &val);
+				if (type == ZYDIS_TOKEN_REGISTER)
+				{
+					for (int o = 0; o < current->instr.operand_count_visible; o++)
+					{
+						if (current->operands[o].type == ZYDIS_OPERAND_TYPE_REGISTER && strcmp(ZydisRegisterGetString(current->operands[o].reg.value), val) == 0)
+						{
+							ZydisRegister cano = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, current->operands[o].reg.value);
+							if (bb->local_rename_map[cano] != ZYDIS_REGISTER_NONE && bb->local_rename_map[cano] != current->operands[o].reg.value)
+							{
+								has_mutation = true;
+								break;
+							}
+						}
+					}
+				}
+				if (has_mutation || ZYAN_FAILED(ZydisFormatterTokenNext(&scan)))
+					break;
+			}
 
-            if (has_mutation) {
-                // --- LIGNE ANCIENNE (-) ---
-                print_indent(depth);
-                printf("\033[31m[-] \033[36m%04" PRIx64 "\033[0m: ", current_addr);
-                for (int b = 0; b < current->instr.length; b++) printf("\033[90m%02X\033[0m ", current->raw_bytes[b]);
-                int pad = 30 - (current->instr.length * 3);
-                printf("%*s", (pad > 0 ? pad : 1), "");
-                render_tokens(bb, current, token, true, false);
-                printf("\n");
+			if (has_mutation)
+			{
+				// --- LIGNE ANCIENNE (-) ---
+				print_indent(depth);
+				printf("\033[31m[-] \033[36m");
+				int addr_size = printf("%04" PRIx64 , current_addr);
+				printf("\033[0m: ");
+				for (int b = 0; b < current->instr.length; b++)
+				{
+					printf("\033[90m%02X\033[0m ", current->raw_bytes[b]);
+				}
+				int pad = 30 - (current->instr.length * 3);
+				printf("%*s", (pad > 0 ? pad : 1), "");
+				render_tokens(bb, current, token, true, false);
+				printf("\n");
 
-                // --- LIGNE NOUVELLE (+) ---
-                print_indent(depth);
-                printf("\033[32m[+]       \033[0m: "); // On s'aligne après l'adresse
-                printf("%*s", 30 + (current->instr.length * 0), ""); // On saute les bytes pour la ligne +
-                render_tokens(bb, current, token, true, true);
-            } else {
-                // --- AFFICHAGE NORMAL ---
-                print_indent(depth);
-                printf("|   \033[36m%04" PRIx64 "\033[0m: ", current_addr);
-                for (int b = 0; b < current->instr.length; b++) printf("\033[90m%02X\033[0m ", current->raw_bytes[b]);
-                int pad = 30 - (current->instr.length * 3);
-                printf("%*s", (pad > 0 ? pad : 1), "");
-                render_tokens(bb, current, token, false, false);
-            }
-        } else {
-            // Fallback
-            print_indent(depth);
-            printf("|   \033[36m%04" PRIx64 "\033[0m: ", current_addr);
-            char buffer[256];
-            ZydisFormatterFormatInstruction(formatter, &current->instr, current->operands,
-                current->instr.operand_count_visible, buffer, sizeof(buffer), current_addr, ZYAN_NULL);
-            printf("%s", buffer);
-        }
+				// --- LIGNE NOUVELLE (+) ---
+				print_indent(depth);
+				printf("\033[32m[+]%*s\033[0m: ", addr_size + 1, ""); // On s'aligne après l'adresse
+				printf("%*s", 30 + (current->instr.length * 0), ""); // On saute les bytes pour la ligne +
+				render_tokens(bb, current, token, true, true);
+			}
+			else
+			{
+				// --- AFFICHAGE NORMAL ---
+				print_indent(depth);
+				printf("|   \033[36m%04" PRIx64 "\033[0m: ", current_addr);
+				for (int b = 0; b < current->instr.length; b++)
+				{
+					printf("\033[90m%02X\033[0m ", current->raw_bytes[b]);
+				}
+				int pad = 30 - (current->instr.length * 3);
+				printf("%*s", (pad > 0 ? pad : 1), "");
+				render_tokens(bb, current, token, false, false);
+			}
+		}
+		else
+		{
+			// Fallback
+			print_indent(depth);
+			printf("|   \033[36m%04" PRIx64 "\033[0m: ", current_addr);
 
-        printf("\n");
-        current_addr += current->instr.length;
-        current++;
-    }
+			char buffer[256];
+			ZydisFormatterFormatInstruction(formatter, &current->instr, current->operands,
+				current->instr.operand_count_visible, buffer, sizeof(buffer), current_addr, ZYAN_NULL);
+			printf("%s", buffer);
+		}
+
+		printf("\n");
+		current_addr += current->instr.length;
+		current++;
+	}
 }
 
 void
