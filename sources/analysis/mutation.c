@@ -2,10 +2,25 @@
 #include <stdlib.h>
 #include <math.h>
 
-int
-get_new_random_reg(void)
+// If x86 PAX extensions are supported, we have more registers
+// available for mutation (R8-R31), otherwise we are limited to R8-R15.
+#ifdef WD_x86_PAX_EXTENTION_SUPPORT
+#define MAX_COMMON_REGISTERS 32
+#else
+#define MAX_COMMON_REGISTERS 16
+#endif /* WD_PAX_x86_EXTENTION_SUPPORT */
+
+ZydisRegister
+get_new_random_zydis_reg(void)
 {
-	return REGISTER_FIRST_GENERAL_PURPOSE + rand() % (REGISTER_COUNT - REGISTER_FIRST_GENERAL_PURPOSE);
+    ZydisRegister reg;
+    do
+	{
+        reg = (ZydisRegister)(ZYDIS_REGISTER_RAX + (rand() % MAX_COMMON_REGISTERS));
+    }
+	while (reg == ZYDIS_REGISTER_RSP || reg == ZYDIS_REGISTER_RBP);
+
+    return reg;
 }
 
 void
@@ -13,79 +28,144 @@ depth_reg_finder(BasicBlock *bb)
 {
 	uint32_t live_in_mask = bb->live_in;
 	uint32_t live_out_mask = bb->live_out;
-	uint32_t used = 0;
 
-	for (size_t current = 0; current < bb->meta_count; current++)
+	printf("\n----------- Analyzing Basic Block at 0x%" PRIx64 " with %zu instructions -----------\n", bb->original_addr, bb->meta_count);
+
+	/**
+	 * 1. Le Swap Local
+	 * Condition : Le registre naît dans le bloc (KILL) et meurt à la fin du bloc (NOT LIVE-OUT).
+	 * Portée : Uniquement les instructions à l'intérieur de ce BasicBlock.
+	 * 
+	 * 2. Le Swap Global
+	 * Condition : Le registre naît dans le bloc (KILL) et survit après (LIVE-OUT).
+	 * Portée : Le bloc actuel + tous les blocs descendants où ce registre est LIVE-IN.
+	 */
+
+	printf("Searching for locally replaceable general purpose registers (born and die in the same block)...\n");
+
+	uint32_t local_usage_mask = 0;
+	uint32_t used_as_replacement = 0;
+
+	for (int i = REGISTER_FIRST_GENERAL_PURPOSE; i < REGISTER_COUNT; i++)
 	{
-		MetaInstruction* meta = &bb->meta[current];
-		printf("-- Analyzing instruction at 0x%" PRIx64 ": --\n", bb->original_addr + (meta - bb->meta) * sizeof(MetaInstruction));
-
-		uint32_t new_mask = 0;
-
-		// Pour chaque registre utilisé par l'instruction
-		// for (int i = 0; i < REGISTER_COUNT; i++)
-		// {
-		// 	if (meta->used_regs_mask & (1 << i))
-		// 	{
-		// 		printf(" - Trying to replace register %s\n", REGISTER_NAMES[i]);
-
-		// 		if (!(live_in_mask & (1 << i)))
-		// 		{
-		// 			printf("  - Register %s is a candidate for replacement\n", REGISTER_NAMES[i]);
-		// 			for (int i = REGISTER_FIRST_GENERAL_PURPOSE; i < REGISTER_COUNT; i++)
-		// 			{
-		// 				int new_reg = get_new_random_reg();
-		// 				if (used & (1 << new_reg)) continue; // Si le registre est déjà utilisé, on en prend un autre
-		// 				if (new_reg == i) continue; // On ne peut pas remplacer un registre par lui-même
-		// 				if (bb->live_in & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre déjà vivant à l'entrée
-		// 				if (bb->live_out & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre vivant à la sortie
-		// 				used |= (1 << new_reg);
-		// 				new_mask |= (1 << new_reg); // Ce registre devient vivant à partir de cette instruction
-		// 			}
-		// 		}
-		// 		else
-		// 		{
-		// 			printf("  - Register %s is still needed, cannot replace\n", REGISTER_NAMES[i]);
-		// 			new_mask |= (1 << i); // Ce registre reste vivant
-		// 		}
-		// 	}
-		// }
-
-		uint32_t modified_here = meta->modified_regs_mask;
-		uint32_t used_here = meta->used_regs_mask;
-
-		printf("Registers USED by this instruction %s:\n", meta->instr.mnemonic ? ZydisMnemonicGetString(meta->instr.mnemonic) : "UNKNOWN");
-		for (int i = 0; i < REGISTER_COUNT; i++)
+		if (
+			bb->regs_write & (1 << i) &&
+			!(bb->live_out & (1 << i)) &&
+			!(bb->live_in & (1 << i))
+		)
 		{
-			if (used_here & (1 << i))
-			{
-				printf(" - [READ] REGISTER %s\n", REGISTER_NAMES[i]);
-			}
-			if (modified_here & (1 << i))
-			{
-				printf(" - [WRITE] REGISTER %s\n", REGISTER_NAMES[i]);
-			}
+			local_usage_mask |= (1 << i);
+			printf(" - REGISTER %s is available for local replacement\n", REGISTER_NAMES[i]);
 		}
+	}
 
-		printf("Meta mask %x\n", modified_here);
+	for (ZydisRegister reg_idx = ZYDIS_REG_START; reg_idx <= ZYDIS_REG_END; reg_idx++)
+	{
+		int bit_pos = reg_idx - ZYDIS_REG_START;
 
-		printf("RESTERS with value born in this instruction:\n");
-		for (int i = 0; i < REGISTER_COUNT; i++)
+		if (local_usage_mask & (1 << bit_pos))
 		{
-			if (modified_here & (1 << i))
+			ZydisRegister new_reg_zydis = ZYDIS_REGISTER_NONE;
+			int new_bit_pos = 0;
+        	int attempts = 0;
+
+			do
 			{
-				printf(" Analyzing register %s\n", REGISTER_NAMES[i]);
-				if (!(live_out_mask & (1 << i)))
-				{
-					printf(" - REGISTER %s used locally in this block, can be replaced in this fixed scope\n", REGISTER_NAMES[i]);
-				}
-				else
-				{
-					printf(" - REGISTER %s is live after this block, deeep analysis must be done\n", REGISTER_NAMES[i]);
-				}
+				new_reg_zydis = get_new_random_zydis_reg(); 
+            	new_bit_pos = new_reg_zydis - ZYDIS_REG_START;
+           		attempts++;
 			}
+			while (attempts < 100 && (
+				bb->live_in & (1 << new_bit_pos) ||
+				bb->live_out & (1 << new_bit_pos) ||
+				bb->regs_read & (1 << new_bit_pos) ||
+				bb->regs_write & (1 << new_bit_pos) ||
+				(new_reg_zydis == reg_idx) ||
+				(used_as_replacement & (1 << new_bit_pos))
+			));
+			if (attempts >= 100)
+			{
+				printf("   - Failed to find a new register for %s after 100 attempts, skipping replacement for this register.\n", REGISTER_NAMES[reg_idx]);
+				continue;
+			}
+			printf("   - Replacing %s with %s\n", REGISTER_NAMES[bit_pos], ZydisRegisterGetString(new_reg_zydis));
+			bb->local_rename_map[reg_idx] = new_reg_zydis;
+			used_as_replacement |= (1 << new_bit_pos);
 		}
-		printf("\n");
+	}
+
+	// printf("Searching for globally replaceable registers (born in this block, but still alive after)...\n");
+	// for (size_t current = 0; current < bb->meta_count; current++)
+	// {
+	// 	MetaInstruction* meta = &bb->meta[current];
+	// 	printf("-- Analyzing instruction at 0x%" PRIx64 ": --\n", bb->original_addr + (meta - bb->meta) * sizeof(MetaInstruction));
+
+	// 	uint32_t new_mask = 0;
+
+	// 	// Pour chaque registre utilisé par l'instruction
+	// 	// for (int i = 0; i < REGISTER_COUNT; i++)
+	// 	// {
+	// 	// 	if (meta->used_regs_mask & (1 << i))
+	// 	// 	{
+	// 	// 		printf(" - Trying to replace register %s\n", REGISTER_NAMES[i]);
+
+	// 	// 		if (!(live_in_mask & (1 << i)))
+	// 	// 		{
+	// 	// 			printf("  - Register %s is a candidate for replacement\n", REGISTER_NAMES[i]);
+	// 	// 			for (int i = REGISTER_FIRST_GENERAL_PURPOSE; i < REGISTER_COUNT; i++)
+	// 	// 			{
+	// 	// 				int new_reg = get_new_random_reg();
+	// 	// 				if (used & (1 << new_reg)) continue; // Si le registre est déjà utilisé, on en prend un autre
+	// 	// 				if (new_reg == i) continue; // On ne peut pas remplacer un registre par lui-même
+	// 	// 				if (bb->live_in & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre déjà vivant à l'entrée
+	// 	// 				if (bb->live_out & (1 << new_reg)) continue; // On ne peut pas remplacer par un registre vivant à la sortie
+	// 	// 				used |= (1 << new_reg);
+	// 	// 				new_mask |= (1 << new_reg); // Ce registre devient vivant à partir de cette instruction
+	// 	// 			}
+	// 	// 		}
+	// 	// 		else
+	// 	// 		{
+	// 	// 			printf("  - Register %s is still needed, cannot replace\n", REGISTER_NAMES[i]);
+	// 	// 			new_mask |= (1 << i); // Ce registre reste vivant
+	// 	// 		}
+	// 	// 	}
+	// 	// }
+
+	// 	uint32_t modified_here = meta->modified_regs_mask;
+	// 	uint32_t used_here = meta->used_regs_mask;
+
+	// 	printf("Registers USED by this instruction %s:\n", meta->instr.mnemonic ? ZydisMnemonicGetString(meta->instr.mnemonic) : "UNKNOWN");
+	// 	for (int i = 0; i < REGISTER_COUNT; i++)
+	// 	{
+	// 		if (used_here & (1 << i))
+	// 		{
+	// 			printf(" - [READ] REGISTER %s\n", REGISTER_NAMES[i]);
+	// 		}
+	// 		if (modified_here & (1 << i))
+	// 		{
+	// 			printf(" - [WRITE] REGISTER %s\n", REGISTER_NAMES[i]);
+	// 		}
+	// 	}
+
+	// 	printf("Meta mask %x\n", modified_here);
+
+	// 	printf("RESTERS with value born in this instruction:\n");
+	// 	for (int i = 0; i < REGISTER_COUNT; i++)
+	// 	{
+	// 		if (modified_here & (1 << i))
+	// 		{
+	// 			printf(" Analyzing register %s\n", REGISTER_NAMES[i]);
+	// 			if (!(live_out_mask & (1 << i)))
+	// 			{
+	// 				printf(" - REGISTER %s used locally in this block, can be replaced in this fixed scope\n", REGISTER_NAMES[i]);
+	// 			}
+	// 			else
+	// 			{
+	// 				printf(" - REGISTER %s is live after this block, deeep analysis must be done\n", REGISTER_NAMES[i]);
+	// 			}
+	// 		}
+	// 	}
+	// 	printf("\n");
 
 		/**
 		 * Search through the children branches while the register found is :
@@ -120,7 +200,7 @@ depth_reg_finder(BasicBlock *bb)
 		// 	}
 		// }
 		// printf("\n\n");
-	}
+	// }
 
 	if (bb->target && bb->is_target_loop_back == false)
 		depth_reg_finder(bb->target);
@@ -132,4 +212,5 @@ void
 mutate_registers(BasicBlock *bb)
 {
 	depth_reg_finder(bb);
+	printf("\nRegister mutation analysis completed.\n");
 }

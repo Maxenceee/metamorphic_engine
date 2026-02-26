@@ -43,6 +43,11 @@ compute_block_registers(BasicBlock* bb)
 	uint32_t current_read = 0;  // Ce que le bloc "consomme" (GEN)
 	uint32_t current_write = 0; // Ce que le bloc "tue" (KILL)
 
+	// for (int i = 0; i < ZYDIS_REGISTER_MAX_VALUE; i++)
+	// {
+	// 	bb->local_rename_map[i] = ZYDIS_REGISTER_NONE;
+	// }
+
 	for (size_t i = 0; i < bb->meta_count; i++)
 	{
 		MetaInstruction* meta = &bb->meta[i];
@@ -69,12 +74,12 @@ analyze_liveness(Vector* all_blocks)
 	while (changed)
 	{
 		changed = false;
-		
+
 		// On parcourt tous les blocs du graphe
 		for (size_t i = 0; i < vector_size(all_blocks); i++)
 		{
 			BasicBlock* bb = vector_get(all_blocks, i);
-			
+
 			uint32_t old_live_out = bb->live_out;
 			uint32_t new_live_out = 0;
 
@@ -318,6 +323,8 @@ analyze_payload(uint8_t* data, size_t length)
 	printf("----------- Mutation -----------\n");
 
 	mutate_registers(entry_bb);
+
+	print_graph_cfg(&formatter, entry_bb, "ENTRY");
 	
 	vector_delete(all_blocks);
 }

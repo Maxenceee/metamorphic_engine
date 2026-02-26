@@ -23,6 +23,8 @@ _payload:
 	mov rbp, rsp
 	sub rsp, 64         ; Variables locales et alignement
 
+	call _register_locallity_usage
+
 	; --- LOG INIT ---
 	lea rdi, [rel fmt_init]
 	xor eax, eax
@@ -158,5 +160,37 @@ _print_progress:
 	call _printf
 	pop rbp
 	ret
+
+; --- Début du Basic Block ---
+
+_register_locallity_usage:
+	push rbp
+	mov rbp, rsp
+	push rbx
+	push r12
+	push r13
+	push r14
+	push r15
+	sub rsp, 40
+
+	mov rax, 0x1337
+	mov rbx, 0x42
+	lea r9, [rax+rbx]    
+	mul r9              
+	mov r10b, 0xAA      
+	xor r10d, edx       
+	add r10, r9         
+	mov rax, r10
+
+	add rsp, 40
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rbx
+	pop rbp
+	ret
+
+; --- Fin du Basic Block ---
 
 _payload_size: dq $ - _payload
