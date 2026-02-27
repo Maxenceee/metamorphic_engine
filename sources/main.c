@@ -13,7 +13,7 @@ void
 print_header(void)
 {
 	printf("\n%s\n", MT_PHOENIX);
-	printf("%*s%s\n\n", 5, "", "Metamorphic Engine");
+	printf("%*s%s\n\n", 4, "", MT_HEADING);
 }
 
 int
@@ -22,14 +22,12 @@ main(void)
 	srand((unsigned int)time(NULL));
 
 	payload_func_t func = (payload_func_t)wd_payload;
-	printf("\nExecuting payload...\n");
+	printf("Payload located at: %p\n", func);
+	printf("Executing payload...\n");
 	func();
+	printf("The payload execution has returned. Starting analysis...\n");
 
 	print_header();
-
-	printf("Metamorphic Engine - Payload Analysis\n");
-	printf("Using payload located at: %p\n", wd_payload);
-	printf("Payload size: %llu bytes\n", wd_payload_size);
 
 	analyze_payload(wd_payload, wd_payload_size);
 

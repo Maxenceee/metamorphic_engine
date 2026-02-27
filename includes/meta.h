@@ -12,7 +12,7 @@
 #define C7 "\033[38;2;255;220;0m"
 #define C8 "\033[38;2;255;255;0m"
 
-#define PADDING "     "
+#define PADDING "               "
 
 #define MT_PHOENIX  \
 	PADDING C1 " .\\\\            //." RESET "\n" \
@@ -25,5 +25,16 @@
 	PADDING C7 "      :`//.'" RESET "\n" \
 	PADDING C8 "      .`.'" RESET "\n" \
 	PADDING C8 "      .'" RESET "\n"
+
+#define MT_HEADING \
+    C1 "Meta" RESET \
+    C2 "morp" RESET \
+    C3 "hic " RESET \
+    C4 "Engi" RESET \
+    C5 "ne - " RESET \
+    C6 "Payl" RESET \
+    C7 "oad " RESET \
+    C8 "Anal" RESET \
+    C8 "ysis" RESET
 
 #endif /* META_H */

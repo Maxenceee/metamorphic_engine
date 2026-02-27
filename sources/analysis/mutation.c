@@ -67,14 +67,17 @@ depth_reg_finder(BasicBlock *bb)
             int new_bit_pos = 0;
             int attempts = 0;
 
-            do {
+            do
+			{
                 new_bit_pos = rand() % 16; // On pioche dans les 16 GPR
                 // On évite RSP (4) et RBP (5) pour la stabilité si nécessaire
-                if (new_bit_pos == 4 || new_bit_pos == 5) continue; 
+                if (new_bit_pos == 4 || new_bit_pos == 5)
+					continue; 
 
                 new_reg_zydis = get_reg_from_mask_bit(new_bit_pos);
                 attempts++;
-            } while (attempts < 100 && (
+            }
+			while (attempts < 100 && (
                 (bb->live_in | bb->live_out | bb->regs_read | bb->regs_write) & (1 << new_bit_pos) ||
                 (new_bit_pos == bit_idx) ||
                 (used_as_replacement & (1 << new_bit_pos))
@@ -97,7 +100,8 @@ depth_reg_finder(BasicBlock *bb)
 		}
 	}
 
-	// printf("Searching for globally replaceable registers (born in this block, but still alive after)...\n");
+	printf("Searching for globally replaceable registers (born in this block, but still alive after)...\n");
+	printf("[TODO] Global register mutation is not implemented yet.\n");
 	// for (size_t current = 0; current < bb->meta_count; current++)
 	// {
 	// 	MetaInstruction* meta = &bb->meta[current];

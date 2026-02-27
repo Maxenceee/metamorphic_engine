@@ -297,6 +297,8 @@ get_all_blocks_from_graph(BasicBlock* root)
 void
 analyze_payload(uint8_t* data, size_t length)
 {
+	printf("\nAnalyzing payload at %p (size: %zu bytes)\n", data, length);
+
 	// 1. Construction du graphe (ton code actuel)
 	BasicBlock* entry_bb = build_block_recursive(data, length, 0);
 
@@ -313,18 +315,25 @@ analyze_payload(uint8_t* data, size_t length)
 	// 4. Analyser la Liveness (la propagation globale dont je parlais)
 	analyze_liveness(all_blocks);
 
+	printf("Control-flow analysis completed. Total blocks: %zu\n", vector_size(all_blocks));
+
 	// 5. Affichage final
 	ZydisFormatter formatter;
 	ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
+
+	printf("\n----------- Control Flow Graph -----------\n");
 	print_graph_cfg(&formatter, entry_bb, "ENTRY");
 
+	printf("\n----------- Register Usage Analysis -----------\n");
 	print_graph_registers(entry_bb);
 
-	printf("----------- Mutation -----------\n");
+	printf("\n----------- Starting Mutation -----------\n");
 
 	mutate_registers(entry_bb);
 
+	printf("\n----------- Mutated Control Flow Graph -----------\n");
 	print_graph_cfg(&formatter, entry_bb, "ENTRY");
+	printf("Ready for code generation...\n");
 	
 	vector_delete(all_blocks);
 }
