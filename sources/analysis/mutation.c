@@ -23,23 +23,8 @@ get_new_random_reg(void)
 }
 
 void
-depth_reg_finder(BasicBlock *bb)
+local_register_swap_search(BasicBlock *bb)
 {
-	uint32_t live_in_mask = bb->live_in;
-	uint32_t live_out_mask = bb->live_out;
-
-	printf("\n----------- Analyzing Basic Block at 0x%" PRIx64 " with %zu instructions -----------\n", bb->original_addr, bb->meta_count);
-
-	/**
-	 * 1. Le Swap Local
-	 * Condition : Le registre naît dans le bloc (KILL) et meurt à la fin du bloc (NOT LIVE-OUT).
-	 * Portée : Uniquement les instructions à l'intérieur de ce BasicBlock.
-	 * 
-	 * 2. Le Swap Global
-	 * Condition : Le registre naît dans le bloc (KILL) et survit après (LIVE-OUT).
-	 * Portée : Le bloc actuel + tous les blocs descendants où ce registre est LIVE-IN.
-	 */
-
 	printf("Searching for locally replaceable general purpose registers (born and die in the same block)...\n");
 
 	uint32_t local_usage_mask = 0;
@@ -77,31 +62,69 @@ depth_reg_finder(BasicBlock *bb)
                 new_reg_zydis = get_reg_from_mask_bit(new_bit_pos);
                 attempts++;
             }
-			while (attempts < 100 && (
+			while (attempts < REGISTER_COUNT && (
                 (bb->live_in | bb->live_out | bb->regs_read | bb->regs_write) & (1 << new_bit_pos) ||
                 (new_bit_pos == bit_idx) ||
                 (used_as_replacement & (1 << new_bit_pos))
             ));
 
-            if (attempts >= 100) {
+            if (attempts >= REGISTER_COUNT)
+			{
                 printf("   - Failed to find a new register for %s\n", ZydisRegisterGetString(old_reg_zydis));
                 continue;
             }
 
-            // AFFICHAGE SÉCURISÉ
-            printf("   - Replacing %s with %s\n", 
-                   ZydisRegisterGetString(old_reg_zydis), 
-                   ZydisRegisterGetString(new_reg_zydis));
+            printf("   - Replacing %s with %s\n", ZydisRegisterGetString(old_reg_zydis), ZydisRegisterGetString(new_reg_zydis));
 
-            // STOCKAGE : On indexe par l'ID Zydis pour que l'afficheur le trouve !
             bb->local_rename_map[old_reg_zydis] = new_reg_zydis;
             
             used_as_replacement |= (1 << new_bit_pos);
 		}
 	}
+}
 
-	printf("Searching for globally replaceable registers (born in this block, but still alive after)...\n");
-	printf("[TODO] Global register mutation is not implemented yet.\n");
+void
+global_register_swap_search(BasicBlock *bb)
+{
+	printf("Searching for globally replaceable registers...\n");
+
+	for (int i = REGISTER_FIRST_GENERAL_PURPOSE; i < REGISTER_COUNT; i++)
+	{
+		uint32_t mask = (1 << i);
+    	bool in = (bb->live_in & mask) != 0;
+		bool out = (bb->live_out & mask) != 0;
+		bool write = (bb->regs_write & mask) != 0;
+
+		// 1. NAISSANCE GLOBALE : Pas vivant à l'entrée, écrit, et vivant à la sortie
+		if (!in && write && out)
+		{
+			printf(" - REGISTER %s is BORN (Global Candidate)\n", REGISTER_NAMES[i]);
+		}
+
+		// 2. PROPAGATION : Vivant à l'entrée, pas écrit, vivant à la sortie
+		if (in && !write && out)
+		{
+			printf(" - REGISTER %s is PROPAGATED\n", REGISTER_NAMES[i]);
+		}
+
+		// 3. KILL / REDÉFINITION : Vivant à l'entrée, écrit (la valeur change)
+		if (in && write)
+		{
+			printf(" - REGISTER %s is KILLED/REDEFINED\n", REGISTER_NAMES[i]);
+		}
+		
+		// 4. USAGE LOCAL (ce que tu as déjà fait)
+		if (!in && write && !out)
+		{
+			printf(" - REGISTER %s is LOCAL (Born and Died here)\n", REGISTER_NAMES[i]);
+			/**
+			 * In this case use the local rename. see function local_register_swap_search().
+			 * TODO: move the local_register_swap_search() logic here so we don't do two analysis
+			 * passes on the same block depending on the register usage.
+			 */
+		}
+	}
+
 	// for (size_t current = 0; current < bb->meta_count; current++)
 	// {
 	// 	MetaInstruction* meta = &bb->meta[current];
@@ -208,6 +231,16 @@ depth_reg_finder(BasicBlock *bb)
 		// }
 		// printf("\n\n");
 	// }
+}
+
+void
+depth_reg_finder(BasicBlock *bb)
+{
+	printf("\n----------- Analyzing Basic Block at 0x%" PRIx64 " with %zu instructions -----------\n", bb->original_addr, bb->meta_count);
+
+	// local_register_swap_search(bb);
+
+	global_register_swap_search(bb);
 
 	if (bb->target && bb->is_target_loop_back == false)
 		depth_reg_finder(bb->target);
@@ -218,6 +251,16 @@ depth_reg_finder(BasicBlock *bb)
 void
 mutate_registers(BasicBlock *bb)
 {
+	/**
+	 * 1. Le Swap Local
+	 * Condition : Le registre naît dans le bloc (KILL) et meurt à la fin du bloc (NOT LIVE-OUT).
+	 * Portée : Uniquement les instructions à l'intérieur de ce BasicBlock.
+	 * 
+	 * 2. Le Swap Global
+	 * Condition : Le registre naît dans le bloc (KILL) et survit après (LIVE-OUT).
+	 * Portée : Le bloc actuel + tous les blocs descendants où ce registre est LIVE-IN.
+	 */
+
 	depth_reg_finder(bb);
 	printf("\nRegister mutation analysis completed.\n");
 }

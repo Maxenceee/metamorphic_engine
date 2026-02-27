@@ -19,6 +19,12 @@ static const char* REGISTER_NAMES[] = {
 #define ZYDIS_REG_START ZYDIS_REGISTER_RAX
 #define ZYDIS_REG_END   ZYDIS_REGISTER_R15
 
+typedef struct {
+    ZydisRegister source_phys; // Le registre physique à la sortie du Bloc A
+    ZydisRegister dest_phys;   // Le registre physique attendu à l'entrée du Bloc B
+    ZydisRegister logical;      // Le registre original (ex: RAX)
+} RegisterLink;
+
 typedef struct MetaInstruction {
 	ZydisDecodedInstruction instr;
 	ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
