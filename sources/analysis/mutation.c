@@ -76,7 +76,7 @@ local_register_swap_search(BasicBlock *bb)
 
             printf("   - Replacing %s with %s\n", ZydisRegisterGetString(old_reg_zydis), ZydisRegisterGetString(new_reg_zydis));
 
-            bb->local_rename_map[old_reg_zydis] = new_reg_zydis;
+            bb->rename_map[old_reg_zydis] = new_reg_zydis;
             
             used_as_replacement |= (1 << new_bit_pos);
 		}

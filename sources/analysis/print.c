@@ -104,7 +104,7 @@ render_tokens(BasicBlock* bb, MetaInstruction* meta, const ZydisFormatterToken* 
 				if (actual_reg != ZYDIS_REGISTER_NONE)
 				{
 					ZydisRegister canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, actual_reg);
-					renamed_to = bb->local_rename_map[canonical];
+					renamed_to = bb->rename_map[canonical];
 				}
 
 				// Affichage selon le contexte (Mutation ou Normal)
@@ -166,7 +166,7 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 						if (current->operands[o].type == ZYDIS_OPERAND_TYPE_REGISTER && strcmp(ZydisRegisterGetString(current->operands[o].reg.value), val) == 0)
 						{
 							ZydisRegister cano = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, current->operands[o].reg.value);
-							if (bb->local_rename_map[cano] != ZYDIS_REGISTER_NONE && bb->local_rename_map[cano] != current->operands[o].reg.value)
+							if (bb->rename_map[cano] != ZYDIS_REGISTER_NONE && bb->rename_map[cano] != current->operands[o].reg.value)
 							{
 								has_mutation = true;
 								break;

@@ -45,7 +45,7 @@ compute_block_registers(BasicBlock* bb)
 
 	// for (int i = 0; i < ZYDIS_REGISTER_MAX_VALUE; i++)
 	// {
-	// 	bb->local_rename_map[i] = ZYDIS_REGISTER_NONE;
+	// 	bb->rename_map[i] = ZYDIS_REGISTER_NONE;
 	// }
 
 	for (size_t i = 0; i < bb->meta_count; i++)

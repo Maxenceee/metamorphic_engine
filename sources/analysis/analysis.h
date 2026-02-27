@@ -50,9 +50,7 @@ typedef struct BasicBlock {
 	uint32_t live_in;
 	uint32_t live_out;
 
-	// Rename tavle for 'in-block' register mutation,
-	// mapping original register index to new register index (or -1 if not replaced)
-	ZydisRegister local_rename_map[ZYDIS_REGISTER_MAX_VALUE];
+	ZydisRegister rename_map[ZYDIS_REGISTER_MAX_VALUE];
 } BasicBlock;
 
 typedef struct {
