@@ -105,26 +105,6 @@ analyze_liveness(Vector* all_blocks)
 	}
 }
 
-uint32_t
-get_reg_mask_bit(ZydisRegister reg)
-{
-	if (reg == ZYDIS_REGISTER_NONE) return 0;
-
-	ZydisRegister root = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, reg);
-
-	// Si c'est RSP ou RBP, on ne les considère pas comme des dépendances d'entrée/sortie,
-	// car ils sont souvent utilisés pour la gestion de la pile et peuvent être modifiés de
-	// manière transparente par des appels de fonction ou des instructions de manipulation de pile.
-	// if (root == ZYDIS_REGISTER_RSP || root == ZYDIS_REGISTER_RBP) return 0;
-
-	if (root >= ZYDIS_REGISTER_RAX && root <= ZYDIS_REGISTER_R15)
-	{
-		return (1 << (root - ZYDIS_REGISTER_RAX));
-	}
-
-	return 0;
-}
-
 void
 fill_meta_instruction(MetaInstruction *meta, ZydisDecodedInstruction *instr, ZydisDecodedOperand *operands, uint8_t *raw_ptr)
 {
@@ -285,7 +265,6 @@ collect_recursive(BasicBlock* bb, Vector* all_blocks)
 	collect_recursive(bb->fallthrough, all_blocks);
 }
 
-// Fonction "façade" plus simple à appeler
 Vector*
 get_all_blocks_from_graph(BasicBlock* root)
 {

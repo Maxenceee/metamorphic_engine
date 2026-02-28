@@ -86,13 +86,16 @@ render_tokens(BasicBlock* bb, MetaInstruction* meta, const ZydisFormatterToken* 
 			case ZYDIS_TOKEN_REGISTER: {
 				ZydisRegister actual_reg = ZYDIS_REGISTER_NONE;
 				// Identification du registre
-				for (int i = 0; i < meta->instr.operand_count_visible; i++)
+				for (int i = 0; i < meta->instr.operand_count; i++)
 				{
 					if (meta->operands[i].type == ZYDIS_OPERAND_TYPE_REGISTER)
 					{
 						ZydisRegister r = meta->operands[i].reg.value;
-						const char* name = ZydisRegisterGetString(r);
-						if (name && strcmp(name, value) == 0)
+						// On récupère le nom exact que Zydis donne à ce registre
+						const char* zydis_name = ZydisRegisterGetString(r);
+
+						// Si le texte du token correspond au nom du registre de l'opérande
+						if (zydis_name && strcmp(zydis_name, value) == 0)
 						{
 							actual_reg = r;
 							break;
@@ -101,9 +104,11 @@ render_tokens(BasicBlock* bb, MetaInstruction* meta, const ZydisFormatterToken* 
 				}
 
 				ZydisRegister renamed_to = ZYDIS_REGISTER_NONE;
+				ZydisRegister canonical = ZYDIS_REGISTER_NONE;
+
 				if (actual_reg != ZYDIS_REGISTER_NONE)
 				{
-					ZydisRegister canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, actual_reg);
+					canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, actual_reg);
 					renamed_to = bb->rename_map[canonical];
 				}
 
@@ -111,7 +116,43 @@ render_tokens(BasicBlock* bb, MetaInstruction* meta, const ZydisFormatterToken* 
 				if (is_mutation_line && renamed_to != ZYDIS_REGISTER_NONE && renamed_to != actual_reg)
 				{
 					if (show_new_reg)
-						printf("\033[42;30m%s\033[0m", ZydisRegisterGetString(renamed_to));
+					{
+						ZyanU8 hw_id = (ZyanU8)ZydisRegisterGetId(renamed_to);
+						ZydisRegisterClass reg_class = ZydisRegisterGetClass(actual_reg);
+						
+						ZydisRegister final_reg;
+						if (reg_class == ZYDIS_REGCLASS_GPR8)
+						{
+							// Dans ton enum Zydis, les GPR8 sont mappés ainsi :
+							// 0-3: AL, CL, DL, BL
+							// 4-7: AH, CH, DH, BH  <-- LE TROU NOIR
+							// 8-11: SPL, BPL, SIL, DIL
+							// 12-15: R8B, R9B, R10B, R11B
+							
+							// Si on veut les registres uniformes du x64 (SPL, DIL, R8B...), 
+							// on doit ajouter +4 à l'ID matériel pour sauter AH-BH
+							if (hw_id >= 4)
+							{
+								final_reg = ZydisRegisterEncode(reg_class, hw_id + 4);
+							}
+							else
+							{ 
+								final_reg = ZydisRegisterEncode(reg_class, hw_id);
+							}
+						}
+						else
+						{
+							// Pour 16, 32 et 64 bits, le mapping est linéaire (0=AX, 11=R11W, etc.)
+							final_reg = ZydisRegisterEncode(reg_class, hw_id);
+						}
+
+						// Sécurité au cas où l'encodage échoue
+						const char* name = (final_reg == ZYDIS_REGISTER_NONE) ? 
+										ZydisRegisterGetString(renamed_to) : 
+										ZydisRegisterGetString(final_reg);
+
+						printf("\033[42;30m%s\033[0m", name);
+					}
 					else
 						printf("\033[41;37m%s\033[0m", value);
 				}
@@ -151,7 +192,7 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 		bool has_mutation = false;
 
 		if (ZYAN_SUCCESS(ZydisFormatterTokenizeInstruction(formatter, &current->instr, current->operands,
-			current->instr.operand_count_visible, token_buffer, sizeof(token_buffer), current_addr, &token, ZYAN_NULL))) 
+			current->instr.operand_count, token_buffer, sizeof(token_buffer), current_addr, &token, ZYAN_NULL))) 
 		{
 			// Scan pour détecter si on doit faire un diff
 			const ZydisFormatterToken* scan = token;
@@ -161,7 +202,7 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 				ZydisFormatterTokenGetValue(scan, &type, &val);
 				if (type == ZYDIS_TOKEN_REGISTER)
 				{
-					for (int o = 0; o < current->instr.operand_count_visible; o++)
+					for (int o = 0; o < current->instr.operand_count; o++)
 					{
 						if (current->operands[o].type == ZYDIS_OPERAND_TYPE_REGISTER && strcmp(ZydisRegisterGetString(current->operands[o].reg.value), val) == 0)
 						{
@@ -222,7 +263,7 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 
 			char buffer[256];
 			ZydisFormatterFormatInstruction(formatter, &current->instr, current->operands,
-				current->instr.operand_count_visible, buffer, sizeof(buffer), current_addr, ZYAN_NULL);
+				current->instr.operand_count, buffer, sizeof(buffer), current_addr, ZYAN_NULL);
 			printf("%s", buffer);
 		}
 
