@@ -94,6 +94,22 @@ find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask)
 	return -1; // Échec
 }
 
+/**
+ * FIXME: 
+ * Fix progation, in some branches the register are not swapped.
+ * 
+ * For exemple, r13 should be replaced with parent block
+ * +-- JUMP TARGET [Addr: 0x103] (2 instrs) (LOOP BACK)
+    [-] 0103: 49 81 FD E8 03 00 00          cmp r13, 0x3E8
+    [+]     :                               cmp r10, 0x3E8
+    |   010a: 0F 8C 20 FF FF FF             jl 0x0000000000000030
+ * +-- JUMP (TRUE) [LOOP BACK] [Addr: 0x30] (6 instrs)
+        |   0030: 4C 89 E8                      mov rax, r13
+        |   0033: 48 31 D2                      xor rdx, rdx
+        |   0036: B9 64 00 00 00                mov ecx, 0x64
+        |   003b: 48 F7 F1                      div rcx
+        |   003e: 48 85 D2                      test rdx, rdx
+ */
 void
 global_register_swap_search(BasicBlock *bb)
 {
