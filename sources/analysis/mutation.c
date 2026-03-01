@@ -98,7 +98,7 @@ find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask)
  * FIXME: 
  * Fix progation, in some branches the registers are not swapped.
  * 
- * For exemple, r13 should be replaced with parent block
+ * For example, r13 should be replaced with parent block
  * +-- JUMP TARGET [Addr: 0x103] (2 instrs) (LOOP BACK)
     [-] 0103: 49 81 FD E8 03 00 00          cmp r13, 0x3E8
     [+]     :                               cmp r10, 0x3E8
