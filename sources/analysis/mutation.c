@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-uint32_t
+inline uint32_t
 get_reg_mask_bit(ZydisRegister reg)
 {
 	if (reg == ZYDIS_REGISTER_NONE) return 0;
@@ -17,7 +17,7 @@ get_reg_mask_bit(ZydisRegister reg)
 	return 0;
 }
 
-ZydisRegister
+inline ZydisRegister
 get_reg_from_mask_bit(uint32_t bit_index)
 {
 	if (bit_index >= MAX_COMMON_REGISTERS) 
@@ -28,7 +28,7 @@ get_reg_from_mask_bit(uint32_t bit_index)
 	return (ZydisRegister)(ZYDIS_REG_START + bit_index);
 }
 
-int
+inline int
 get_new_random_reg(void)
 {
 	return REGISTER_FIRST_GENERAL_PURPOSE + rand() % (REGISTER_COUNT - REGISTER_FIRST_GENERAL_PURPOSE);
@@ -39,7 +39,7 @@ apply_global_rename(BasicBlock *bb, ZydisRegister old_reg, ZydisRegister new_reg
 {
 	bb->rename_map[old_reg] = new_reg;
 
-	uint32_t reg_bit = (1 << (old_reg - ZYDIS_REGISTER_RAX));
+	uint32_t reg_bit = get_reg_mask_bit(old_reg);
 	if (bb->live_out & reg_bit)
 	{
 		if (bb->target && !bb->is_target_loop_back && bb->target->rename_map[old_reg] == ZYDIS_REGISTER_NONE)
