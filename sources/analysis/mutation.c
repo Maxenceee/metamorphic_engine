@@ -9,11 +9,6 @@ get_reg_mask_bit(ZydisRegister reg)
 
 	ZydisRegister root = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, reg);
 
-	// Si c'est RSP ou RBP, on ne les considère pas comme des dépendances d'entrée/sortie,
-	// car ils sont souvent utilisés pour la gestion de la pile et peuvent être modifiés de
-	// manière transparente par des appels de fonction ou des instructions de manipulation de pile.
-	// if (root == ZYDIS_REGISTER_RSP || root == ZYDIS_REGISTER_RBP) return 0;
-
 	if (root >= ZYDIS_REG_START && root <= ZYDIS_REG_END)
 	{
 		return (1 << (root - ZYDIS_REG_START));
@@ -25,14 +20,11 @@ get_reg_mask_bit(ZydisRegister reg)
 ZydisRegister
 get_reg_from_mask_bit(uint32_t bit_index)
 {
-	// On s'assure que l'index est dans la plage des GPR (0-15)
 	if (bit_index >= MAX_COMMON_REGISTERS) 
 	{
 		return ZYDIS_REGISTER_NONE;
 	}
 
-	// On repart de la base RAX (ID 0 dans ton masque) 
-	// pour retrouver l'ID Zydis correct
 	return (ZydisRegister)(ZYDIS_REG_START + bit_index);
 }
 
@@ -45,10 +37,8 @@ get_new_random_reg(void)
 void
 apply_global_rename(BasicBlock *bb, ZydisRegister old_reg, ZydisRegister new_reg)
 {
-	// On applique la mutation au bloc actuel
 	bb->rename_map[old_reg] = new_reg;
 
-	// Si le registre est toujours vivant à la sortie, on propage aux enfants
 	uint32_t reg_bit = (1 << (old_reg - ZYDIS_REGISTER_RAX));
 	if (bb->live_out & reg_bit)
 	{
@@ -70,12 +60,10 @@ find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask)
 		return -1; 
 	}
 
-	// On essaie de trouver un registre qui n'est ni utilisé, ni vivant, ni déjà pris
 	while (attempts < 64)
-	{ // Limite arbitraire pour éviter les boucles infinies
+	{
 		new_idx = get_new_random_reg();
 
-		// Sécurité : Éviter RSP(4) et RBP(5) + ne pas reprendre le même
 		if (new_idx == old_reg_idx)
 		{
 			attempts++;
@@ -87,11 +75,11 @@ find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask)
 		// Pas dans (LiveIn OR LiveOut OR Read OR Write) ET pas déjà utilisé par une autre mutation
 		if (!((bb->live_in | bb->live_out | bb->regs_read | bb->regs_write | *used_mask) & mask))
 		{
-			return new_idx; // Trouvé !
+			return new_idx;
 		}
 		attempts++;
 	}
-	return -1; // Échec
+	return -1;
 }
 
 /**
@@ -110,6 +98,7 @@ find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask)
         |   003b: 48 F7 F1                      div rcx
         |   003e: 48 85 D2                      test rdx, rdx
  */
+
 void
 global_register_swap_search(BasicBlock *bb)
 {
@@ -146,13 +135,11 @@ global_register_swap_search(BasicBlock *bb)
 
 				if (out)
 				{
-					// CAS GLOBAL : Vit après le bloc -> Propagation récursive
 					printf(" [GLOBAL] %s -> %s (Propagating...)\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx]);
 					apply_global_rename(bb, old_reg, new_reg);
 				}
 				else
 				{
-					// CAS LOCAL : Meurt dans le bloc -> Mutation isolée
 					printf(" [LOCAL]  %s -> %s\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx]);
 					bb->rename_map[old_reg] = new_reg;
 				}
@@ -189,16 +176,6 @@ depth_reg_finder(BasicBlock *bb)
 void
 mutate_registers(BasicBlock *bb)
 {
-	/**
-	 * 1. Le Swap Local
-	 * Condition : Le registre naît dans le bloc (KILL) et meurt à la fin du bloc (NOT LIVE-OUT).
-	 * Portée : Uniquement les instructions à l'intérieur de ce BasicBlock.
-	 * 
-	 * 2. Le Swap Global
-	 * Condition : Le registre naît dans le bloc (KILL) et survit après (LIVE-OUT).
-	 * Portée : Le bloc actuel + tous les blocs descendants où ce registre est LIVE-IN.
-	 */
-
 	depth_reg_finder(bb);
 	printf("\nRegister mutation analysis completed.\n");
 }
