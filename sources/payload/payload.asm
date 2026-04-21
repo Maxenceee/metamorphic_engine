@@ -1,5 +1,15 @@
 [BITS 64]
 
+%ifdef __LINUX__
+    %define _printf  printf
+    %define _malloc  malloc
+    %define _free    free
+%endif
+
+extern _printf
+extern _malloc
+extern _free
+
 global _payload
 global _payload_size
 extern _printf, _malloc, _free

@@ -28,7 +28,7 @@ get_reg_from_mask_bit(uint32_t bit_index)
 	return (ZydisRegister)(ZYDIS_REG_START + bit_index);
 }
 
-inline int
+static inline int
 get_new_random_reg(void)
 {
 	return REGISTER_FIRST_GENERAL_PURPOSE + rand() % (REGISTER_COUNT - REGISTER_FIRST_GENERAL_PURPOSE);

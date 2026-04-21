@@ -56,11 +56,12 @@ $(OBJ_DIR)/%.o: $(SOURCES_DIR)/%.asm $(HEADERS)
 $(ZYDIS_LIB):
 	@echo "$(BLUE)Configuring and building Zydis...$(DEFAULT)"
 	@mkdir -p $(ZYDIS_BUILD_DIR)
-	@cd $(ZYDIS_BUILD_DIR) && cmake .. -DCMAKE_BUILD_TYPE=Release -DZYDIS_BUILD_EXAMPLES=OFF -DZYDIS_BUILD_TOOLS=OFF
+	@cd $(ZYDIS_BUILD_DIR) && cmake .. -DCMAKE_BUILD_TYPE=Release -DZYDIS_BUILD_EXAMPLES=OFF -DZYDIS_BUILD_TOOLS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
 	@make -C $(ZYDIS_BUILD_DIR)
 
 $(NAME): $(ZYDIS_LIB) $(OBJS) $(OBJS_ASM)
-	@$(CC) $(OBJS) $(OBJS_ASM) $(ZYDIS_LIB) -o $(NAME)
+	@echo "$(BLUE)Linking $(NAME)...$(DEFAULT)"
+	@$(CC) $(OBJS) $(OBJS_ASM) $(ZYDIS_LIB) -o $(NAME) -no-pie
 	@echo "$(GREEN)$(NAME) compiled!$(DEFAULT)"
 
 -include $(DEPS)
@@ -68,6 +69,7 @@ $(NAME): $(ZYDIS_LIB) $(OBJS) $(OBJS_ASM)
 clean:
 	@echo "$(RED)Cleaning build folder$(DEFAULT)"
 	@$(RM) -r $(OBJ_DIR)
+	@@make -C $(ZYDIS_BUILD_DIR) clean
 
 fclean: clean
 	@echo "$(RED)Cleaning $(NAME)$(DEFAULT)"
