@@ -5,6 +5,10 @@ ZYDIS_DIR       = zydis
 ZYDIS_BUILD_DIR = $(ZYDIS_DIR)/build
 ZYDIS_LIB       = $(ZYDIS_BUILD_DIR)/libZydis.a
 
+ifeq ($(wildcard $(ZYDIS_DIR)/.),)
+$(error $(RED)Error: $(ZYDIS_DIR) directory not found. Please ensure you have cloned submodules using: git submodule update --init --recursive$(DEFAULT))
+endif
+
 SRCS		=	$(shell find $(SOURCES_DIR) -name "*.c")
 OBJS		=	$(patsubst $(SOURCES_DIR)%.c, $(OBJ_DIR)%.o, $(SRCS))
 
