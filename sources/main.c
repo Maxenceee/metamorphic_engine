@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <sys/mman.h>
 #include <string.h>
 #include <time.h>
@@ -30,6 +31,9 @@ main(void)
 	print_header();
 
 	analyze_payload(wd_payload, wd_payload_size);
+
+	printf("\nAnalysis complete. Executing mutated payload...\n");
+	func();
 
 	return 0;
 }

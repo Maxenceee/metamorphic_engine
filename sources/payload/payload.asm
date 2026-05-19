@@ -12,195 +12,166 @@ extern _free
 
 global _payload
 global _payload_size
-extern _printf, _malloc, _free
 
 section .data
-	cx_val    dq -0.7
-	cy_val    dq 0.27015
-	scale     dq 0.004
-	val_500   dq 500.0
+    crypto_key    dq 0xDEADBEEFCAFEBABE
+    init_vector   dq 0x0123456789ABCDEF
+    block_count   dq 20000              
 
 section .rodata
-	fmt_init  db "[INIT] Allocating 1MB for fractal image...", 0x0a, 0
-	fmt_row   db "[LOG] Processing row: %d / 1000", 0x0a, 0
-	fmt_done  db "[FINISH] Julia set computed. Memory freed.", 0x0a, 0
+    fmt_start     db "[STRESS-TEST] Starting Crypto-Simulation Engine...", 0x0a, 0
+    fmt_progress  db "[PROGRESS] Blocks processed: %d / %d", 0x0a, 0
+    fmt_checksum  db "[SUCCESS] Simulation finished. Checksum: 0x%016LLX", 0x0a, 0
 
 section .text
 
 align 16
 _payload:
-	push rbp
-	mov rbp, rsp
-	sub rsp, 64         ; Variables locales et alignement
+    push rbp
+    mov rbp, rsp
+    push r12
+    push r13
+    sub rsp, 16                 ; Aligné sur 16 octets
 
-	call _register_locallity_usage
+    ; --- LOG START ---
+    lea rdi, [rel fmt_start]
+    xor eax, eax
+    call _printf
 
-	; --- LOG INIT ---
-	lea rdi, [rel fmt_init]
-	xor eax, eax
-	call _printf
+    ; Allocation buffer (20000 * 8 octets = 160KB)
+    mov rdi, [rel block_count]
+    shl rdi, 3                  
+    call _malloc
+    mov r12, rax                ; r12 = adresse du buffer (préservé)
 
-	; Allocation 1000x1000 pixels
-	mov rdi, 1000000
-	call _malloc
-	mov r12, rax        ; r12 = image buffer
+    ; Initialisation du buffer
+    xor rcx, rcx
+.init_loop:
+    mov [r12 + rcx*8], rcx
+    inc rcx
+    cmp rcx, [rel block_count]
+    jl .init_loop
 
-	xor r13, r13        ; Y counter
-	jmp .loop_y_check
+    ; --- EXECUTION DU BLOC ---
+    mov rdi, r12
+    mov rsi, [rel block_count]
+    call _stress_crypto_core
 
-.loop_y_start:
-	; --- LOG ROW (tous les 100 rangs pour pas trop spammer) ---
-	mov rax, r13
-	xor rdx, rdx
-	mov rcx, 100
-	div rcx
-	test rdx, rdx
-	jnz .skip_log
+    mov r13, rax                ; r13 = Checksum final
 
-	mov rdi, r13
-	call _print_progress
+    ; --- LOG SUCCESS ---
+    lea rdi, [rel fmt_checksum]
+    mov rsi, r13                
+    xor eax, eax
+    call _printf
 
-.skip_log:
-	xor r14, r14        ; X counter
-	jmp .loop_x_check
+    ; Nettoyage
+    mov rdi, r12
+    call _free
 
-.pixel_entry:
-	; Calcul initial zx, zy
-	cvtsi2sd xmm0, r14
-	subsd xmm0, [rel val_500]
-	mulsd xmm0, [rel scale]
-	movsd [rbp-8], xmm0 ; zx
+    xor eax, eax
+    add rsp, 16
+    pop r13
+    pop r12
+    pop rbp
+    ret
 
-	cvtsi2sd xmm1, r13
-	subsd xmm1, [rel val_500]
-	mulsd xmm1, [rel scale]
-	movsd [rbp-16], xmm1 ; zy
 
-	mov r15, 0          ; Iterations
-	jmp .julia_test
+align 16
+_stress_crypto_core:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8                  ; Aligne la pile parfaitement à 16 octets
 
-.math_step:
-	; Spécialité Spaghetti : on utilise le FPU pour le cœur du calcul
-	fld qword [rbp-8]
-	fld st0
-	fmulp               ; zx^2
-	
-	fld qword [rbp-16]
-	fld st0
-	fmulp               ; zy^2
-	
-	; On garde zy^2 sur st0, zx^2 sur st1
-	fsubr st1, st0      ; st1 = zx^2 - zy^2
-	
-	; Calcul zy = 2*zx*zy + cy
-	fld qword [rbp-8]
-	fmul qword [rbp-16]
-	fadd st0, st0
-	fadd qword [rel cy_val]
-	fstp qword [rbp-16] ; nouveau zy
-	
-	; nouveau zx = xtemp + cx
-	fld st1
-	fadd qword [rel cx_val]
-	fstp qword [rbp-8]
-	
-	; Nettoyage pile FPU (st0 = zy^2 qu'on a gardé)
-	; On l'utilise pour le test d'échappement (zx^2 + zy^2 > 4)
-	fld qword [rbp-8]
-	fmul st0, st0       ; st0 = zx^2
-	faddp               ; st0 = zx^2 + zy^2
-	
-	fld1
-	fld1
-	faddp
-	fadd st0, st0       ; st0 = 4.0
-	
-	fcomip st0, st1     ; Compare 4.0 avec le rayon
-	fstp st0            ; Vide la pile
-	
-	ja .escaped         ; Si 4.0 > rayon, on continue
-	jmp .pixel_done     ; Sinon, on a fini l'itération
+    mov r12, rdi                ; r12 = Base du buffer (Non-volatile)
+    mov r13, rsi                ; r13 = Total des blocs (Non-volatile)
+    
+    mov r14, [rel crypto_key]    
+    mov r15, [rel init_vector]   
 
-.julia_test:
-	inc r15
-	cmp r15, 64
-	jl .math_step
-	jmp .pixel_done
+    xor rbx, rbx                ; rbx = Compteur de boucle (0 à 20000) -> GARANTI PRÉSERVÉ PAR C
 
-.escaped:
-	; On continue la boucle julia
-	jmp .julia_test
+.block_loop:
+    ; Calcul du modulo sans l'instruction 'div' instable
+    ; On regarde si rbx est un multiple de 5000 via une méthode simple
+    mov rax, rbx
+    xor rdx, rdx
+    mov rcx, 5000
+    div rcx
+    test rdx, rdx
+    jnz .skip_log_stress
 
-.pixel_done:
-	; Écriture dans le buffer
-	mov rax, r13
-	imul rax, 1000
-	add rax, r14
-	mov [r12 + rax], r15b
+    ; Préparation sécurisée des arguments (printf va détruire rdi, rsi, rdx, r8...)
+    mov rdi, rbx                ; Blocs traités actuels
+    mov rsi, r13                ; Total des blocs
+    call _print_crypto_progress
 
-	inc r14
-.loop_x_check:
-	cmp r14, 1000
-	jl .pixel_entry
+.skip_log_stress:
+    ; On recharge l'élément du buffer (rbx est intact)
+    mov r9, [r12 + rbx*8]        
 
-	inc r13
-.loop_y_check:
-	cmp r13, 1000
-	jl .loop_y_start
+    ; --- Mixage de registres ---
+    mov r10, r9
+    xor r10, r14                
+    mov r11, r15
+    add r11, 0x9E3779B9         
+    
+    mov rcx, 4
+.feistel_round:
+    shl r10, 4
+    add r10, r14
+    xor r10, r11
+    
+    ; Utilisation temporaire de rax à la place de rbx pour ne pas casser le compteur !
+    mov rax, r11
+    shr rax, 5
+    add rax, r15
+    xor r10, rax                
+    
+    mov rdi, r10
+    not rdi
+    add r11, rdi                
+    ror r11, 3
+    
+    dec rcx
+    jnz .feistel_round          
 
-	; --- FINISH ---
-	lea rdi, [rel fmt_done]
-	xor eax, eax
-	call _printf
+    ; Accumulation Checksum
+    xor r15, r10
+    add r15, r11
 
-	mov rdi, r12
-	call _free
+    mov [r12 + rbx*8], r15
 
-	add rsp, 64
-	pop rbp
-	ret
+    inc rbx                     ; Incrémente notre registre protégé !
+    cmp rbx, r13
+    jl .block_loop              
 
-_print_progress:
-	push rbp
-	mov rbp, rsp
+    mov rax, r15
 
-	mov rsi, rdi
-	lea rdi, [rel fmt_row]
-	xor eax, eax
-	call _printf
-	pop rbp
-	ret
+    add rsp, 8                 
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
 
-; --- Début du Basic Block ---
 
-_register_locallity_usage:
-	push rbp
-	mov rbp, rsp
-	push rbx
-	push r12
-	push r13
-	push r14
-	push r15
-	sub rsp, 40
-
-	mov rax, 0x1337
-	mov rbx, 0x42
-	lea r9, [rax+rbx]    
-	mul r9              
-	mov r10b, 0xAA      
-	xor r10d, edx       
-	add r10, r9         
-	mov rax, r10
-
-	add rsp, 40
-	pop r15
-	pop r14
-	pop r13
-	pop r12
-	pop rbx
-	pop rbp
-	ret
-
-; --- Fin du Basic Block ---
+_print_crypto_progress:
+    push rbp
+    mov rbp, rsp
+    mov rdx, rsi                
+    mov rsi, rdi                
+    lea rdi, [rel fmt_progress]
+    xor eax, eax
+    call _printf
+    pop rbp
+    ret
 
 _payload_size: dq $ - _payload

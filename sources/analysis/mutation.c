@@ -28,29 +28,88 @@ get_reg_from_mask_bit(uint32_t bit_index)
 	return (ZydisRegister)(ZYDIS_REG_START + bit_index);
 }
 
+bool is_callee_saved(int reg_idx)
+{
+    ZydisRegister reg = get_reg_from_mask_bit(reg_idx);
+
+    return (reg == ZYDIS_REGISTER_R12 || 
+            reg == ZYDIS_REGISTER_R13 || 
+            reg == ZYDIS_REGISTER_R14 || 
+            reg == ZYDIS_REGISTER_R15 || 
+            reg == ZYDIS_REGISTER_RBX || 
+            reg == ZYDIS_REGISTER_RBP);
+}
+
 static inline int
 get_new_random_reg(void)
 {
 	return REGISTER_FIRST_GENERAL_PURPOSE + rand() % (REGISTER_COUNT - REGISTER_FIRST_GENERAL_PURPOSE);
 }
 
+static bool
+check_global_collision_dfs(BasicBlock *bb, uint32_t target_reg_bit, BasicBlock **visited, int *visited_count)
+{
+    if (!bb) return true;
+
+    for (int i = 0; i < *visited_count; i++) 
+    {
+        if (visited[i] == bb) return true;
+    }
+    visited[(*visited_count)++] = bb;
+
+    // Si le registre cible est vivant (In/Out) ou modifié/lu dans ce bloc, il y a collision.
+    uint32_t collision_mask = bb->live_in | bb->live_out | bb->regs_read | bb->regs_write;
+    if (collision_mask & target_reg_bit)
+    {
+        return false;
+    }
+
+    if (bb->target && !check_global_collision_dfs(bb->target, target_reg_bit, visited, visited_count))
+        return false;
+    if (bb->fallthrough && !check_global_collision_dfs(bb->fallthrough, target_reg_bit, visited, visited_count))
+        return false;
+
+    return true;
+}
+
+static void
+propagate_rename_dfs(BasicBlock *bb, ZydisRegister old_reg, ZydisRegister new_reg, uint32_t reg_bit, BasicBlock **visited, int *visited_count)
+{
+    if (!bb) return;
+
+    for (int i = 0; i < *visited_count; i++) 
+    {
+        if (visited[i] == bb) return;
+    }
+    visited[(*visited_count)++] = bb;
+
+    if ((bb->live_in & reg_bit) || (bb->live_out & reg_bit))
+    {
+        if (bb->rename_map[old_reg] == ZYDIS_REGISTER_NONE)
+        {
+            bb->rename_map[old_reg] = new_reg;
+        }
+    }
+
+    if (bb->target)
+        propagate_rename_dfs(bb->target, old_reg, new_reg, reg_bit, visited, visited_count);
+    if (bb->fallthrough)
+        propagate_rename_dfs(bb->fallthrough, old_reg, new_reg, reg_bit, visited, visited_count);
+}
+
 void
 apply_global_rename(BasicBlock *bb, ZydisRegister old_reg, ZydisRegister new_reg)
 {
-	bb->rename_map[old_reg] = new_reg;
+    uint32_t reg_bit = get_reg_mask_bit(old_reg);
 
-	uint32_t reg_bit = get_reg_mask_bit(old_reg);
-	if (bb->live_out & reg_bit)
-	{
-		if (bb->target && !bb->is_target_loop_back && bb->target->rename_map[old_reg] == ZYDIS_REGISTER_NONE)
-			apply_global_rename(bb->target, old_reg, new_reg);
-		if (bb->fallthrough && !bb->is_fallthrough_loop_back && bb->fallthrough->rename_map[old_reg] == ZYDIS_REGISTER_NONE)
-			apply_global_rename(bb->fallthrough, old_reg, new_reg);
-	}
+    BasicBlock *visited[1024];
+    int visited_count = 0;
+
+    propagate_rename_dfs(bb, old_reg, new_reg, reg_bit, visited, &visited_count);
 }
 
 int
-find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask)
+find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask, bool block_has_call)
 {
 	int attempts = 0;
 	int new_idx = -1;
@@ -70,34 +129,28 @@ find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask)
 			continue;
 		}
 
+		if (is_callee_saved(old_reg_idx) != is_callee_saved(new_idx))
+		{
+			attempts++;
+			continue;
+		}
+
 		uint32_t mask = (1 << new_idx);
 		// Vérification de collision : 
 		// Pas dans (LiveIn OR LiveOut OR Read OR Write) ET pas déjà utilisé par une autre mutation
 		if (!((bb->live_in | bb->live_out | bb->regs_read | bb->regs_write | *used_mask) & mask))
-		{
-			return new_idx;
-		}
+        {
+            BasicBlock *check_visited[1024];
+            int check_count = 0;
+            if (check_global_collision_dfs(bb, mask, check_visited, &check_count))
+            {
+                return new_idx;
+            }
+        }
 		attempts++;
 	}
 	return -1;
 }
-
-/**
- * FIXME: 
- * Fix progation, in some branches the registers are not swapped.
- * 
- * For example, r13 should be replaced with parent block
- * +-- JUMP TARGET [Addr: 0x103] (2 instrs) (LOOP BACK)
-    [-] 0103: 49 81 FD E8 03 00 00          cmp r13, 0x3E8
-    [+]     :                               cmp r10, 0x3E8
-    |   010a: 0F 8C 20 FF FF FF             jl 0x0000000000000030
- * +-- JUMP (TRUE) [LOOP BACK] [Addr: 0x30] (6 instrs)
-        |   0030: 4C 89 E8                      mov rax, r13
-        |   0033: 48 31 D2                      xor rdx, rdx
-        |   0036: B9 64 00 00 00                mov ecx, 0x64
-        |   003b: 48 F7 F1                      div rcx
-        |   003e: 48 85 D2                      test rdx, rdx
- */
 
 void
 global_register_swap_search(BasicBlock *bb)
@@ -126,7 +179,17 @@ global_register_swap_search(BasicBlock *bb)
 
 		if (!in && write)
 		{
-			int new_reg_idx = find_suitable_replacement(bb, i, &block_replacement_mask);
+			bool block_has_call = false;
+			for (size_t inst_idx = 0; inst_idx < bb->meta_count; inst_idx++) 
+			{
+				if (bb->meta[inst_idx].instr.mnemonic == ZYDIS_MNEMONIC_CALL) 
+				{
+					block_has_call = true;
+					break;
+				}
+			}
+
+			int new_reg_idx = find_suitable_replacement(bb, i, &block_replacement_mask, block_has_call);
 
 			if (new_reg_idx != -1)
 			{

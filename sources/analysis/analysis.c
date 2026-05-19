@@ -1,3 +1,6 @@
+#include <unistd.h>
+#include <sys/mman.h>
+#include <Zydis/Utils.h>
 #include "analysis.h"
 #include "vector/vector.h"
 
@@ -273,6 +276,108 @@ get_all_blocks_from_graph(BasicBlock* root)
 	return all_blocks;
 }
 
+static void
+patch_instruction_in_memory(uint8_t* payload_base, size_t instr_offset, MetaInstruction* meta, BasicBlock* bb)
+{
+    uint8_t* target_bytes = payload_base + instr_offset;
+
+    // Récupérer la carte des segments de l'instruction (offsets de l'opcode, modrm, etc.)
+    ZydisInstructionSegments segments;
+    if (!ZYAN_SUCCESS(ZydisGetInstructionSegments(&meta->instr, &segments)))
+    {
+        return; // Échec de la récupération des segments
+    }
+
+    // On boucle sur les opérandes de l'instruction
+    for (int i = 0; i < meta->instr.operand_count; i++)
+    {
+        ZydisDecodedOperand* op = &meta->operands[i];
+
+        if (op->type == ZYDIS_OPERAND_TYPE_REGISTER)
+        {
+            ZydisRegister orig_reg = op->reg.value;
+            ZydisRegister new_reg = bb->rename_map[orig_reg]; // Ton dictionnaire de swap
+
+            if (new_reg != ZYDIS_REGISTER_NONE && new_reg != orig_reg)
+            {
+                // Calcul de l'ID brut sur 3 bits du registre (0 à 7)
+                uint8_t new_reg_id = 0;
+                if (orig_reg >= ZYDIS_REGISTER_RAX && orig_reg <= ZYDIS_REGISTER_RDI) {
+                    new_reg_id = (uint8_t)(new_reg - ZYDIS_REGISTER_RAX);
+                } else if (orig_reg >= ZYDIS_REGISTER_R8 && orig_reg <= ZYDIS_REGISTER_R15) {
+                    new_reg_id = (uint8_t)(new_reg - ZYDIS_REGISTER_R8);
+                }
+
+                // CAS 1 : Le registre est encodé dans l'Opcode (ex: mov r10b, 0xAA)
+                if (op->encoding == ZYDIS_OPERAND_ENCODING_OPCODE)
+                {
+                    // On cherche le segment de l'opcode
+                    for (int j = 0; j < segments.count; ++j)
+                    {
+                        if (segments.segments[j].type == ZYDIS_INSTR_SEGMENT_OPCODE)
+                        {
+                            size_t opcode_offset = segments.segments[j].offset;
+                            // Nettoie les 3 derniers bits de l'opcode et injecte le nouvel ID
+                            target_bytes[opcode_offset] = (target_bytes[opcode_offset] & 0xF8) | (new_reg_id & 0x07);
+                            break;
+                        }
+                    }
+                }
+                
+                // CAS 2 : Le registre est dans l'octet ModR/M (ex: add, xor, mov reg, reg)
+                else if (meta->instr.raw.modrm.offset > 0)
+                {
+                    size_t modrm_offset = meta->instr.raw.modrm.offset;
+                    uint8_t modrm = target_bytes[modrm_offset];
+
+                    if (op->encoding == ZYDIS_OPERAND_ENCODING_MODRM_REG)
+                    {
+                        // Le champ 'Reg' correspond aux bits 3, 4 et 5 (masque 0xC7 pour nettoyer)
+                        target_bytes[modrm_offset] = (modrm & 0xC7) | ((new_reg_id & 0x07) << 3);
+                    }
+                    else if (op->encoding == ZYDIS_OPERAND_ENCODING_MODRM_RM)
+                    {
+                        // Le champ 'R/M' correspond aux bits 0, 1 et 2 (masque 0xF8 pour nettoyer)
+                        target_bytes[modrm_offset] = (modrm & 0xF8) | (new_reg_id & 0x07);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void
+apply_mutations(uint8_t* data, size_t length, BasicBlock* root)
+{
+    printf("\n----------- Applying Mutations to Memory -----------\n");
+
+    // 1. Débloquer la protection en écriture de la mémoire (.text)
+    long page_size = sysconf(_SC_PAGESIZE);
+    uintptr_t page_start = (uintptr_t)data & ~(page_size - 1);
+    if (mprotect((void*)page_start, page_size * 2, PROT_READ | PROT_WRITE | PROT_EXEC) == -1)
+    {
+        perror("[-] mprotect failed in apply_mutations");
+        return;
+    }
+
+    for (size_t b = 0; b < cache.size; b++)
+    {
+        BasicBlock* bb = cache.items[b];
+        size_t current_instr_offset = bb->original_addr;
+
+        for (size_t i = 0; i < bb->meta_count; i++)
+        {
+            MetaInstruction* meta = &bb->meta[i];
+
+            patch_instruction_in_memory(data, current_instr_offset, meta, bb);
+
+            current_instr_offset += meta->instr.length;
+        }
+    }
+
+    printf("[+] Mutations successfully flashed into memory.\n");
+}
+
 void
 analyze_payload(uint8_t* data, size_t length)
 {
@@ -313,6 +418,9 @@ analyze_payload(uint8_t* data, size_t length)
 	printf("\n----------- Mutated Control Flow Graph -----------\n");
 	print_graph_cfg(&formatter, entry_bb, "ENTRY");
 	printf("Ready for code generation...\n");
+
+	apply_mutations(data, length, entry_bb);
+	printf("Mutations applied to the payload in memory.\n");
 	
 	vector_delete(all_blocks);
 }
