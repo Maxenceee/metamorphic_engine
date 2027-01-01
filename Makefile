@@ -20,9 +20,11 @@ RM              := rm -rf
 ifeq ($(UNAME_S), Darwin)
 	CC          := cc -arch x86_64
 	LFLAGS      :=
+	ZYDIS_CMAKE_FLAGS := -DCMAKE_OSX_ARCHITECTURES=x86_64
 else
 	CC          := cc
 	LFLAGS      := -no-pie
+	ZYDIS_CMAKE_FLAGS :=
 endif
 
 CFLAGS          := -Wall -Wextra -Werror -g3
@@ -110,7 +112,7 @@ lib: $(LIB_NAME)
 $(ZYDIS_LIB):
 	@printf "   $(BLUE)➤ Configuring and building Zydis...$(RESET)\n"
 	@mkdir -p $(ZYDIS_BUILD_DIR)
-	@cd $(ZYDIS_BUILD_DIR) && cmake .. -DCMAKE_BUILD_TYPE=Release -DZYDIS_BUILD_EXAMPLES=OFF -DZYDIS_BUILD_TOOLS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+	@cd $(ZYDIS_BUILD_DIR) && cmake .. -DCMAKE_BUILD_TYPE=Release -DZYDIS_BUILD_EXAMPLES=OFF -DZYDIS_BUILD_TOOLS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON $(ZYDIS_CMAKE_FLAGS)
 	@$(MAKE) --no-print-directory -C $(ZYDIS_BUILD_DIR)
 
 $(OBJ_DIR)/%.o: $(SOURCES_DIR)/%.c Makefile
