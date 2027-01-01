@@ -10,6 +10,11 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <arpa/inet.h>
+#include <mach-o/fat.h>
+#include <mach-o/loader.h>
+#endif
 
 MetaOptions
 meta_default_options(void)
@@ -78,11 +83,48 @@ detect_format(const uint8_t *buf, size_t size, MetaFormat requested)
 	{
 		uint32_t magic;
 		memcpy(&magic, buf, 4);
-		if (magic == 0xfeedfacfU)
+		if (magic == 0xfeedfacfU || magic == 0xbebafecaU || magic == 0xcafebabeU)
 			return META_FORMAT_MACHO64;
 	}
 	return META_FORMAT_AUTO;
 }
+
+#ifdef __APPLE__
+static bool
+extract_x86_64_from_fat(const uint8_t *buf, size_t size, size_t *slice_off, size_t *slice_size)
+{
+	if (size < sizeof(struct fat_header))
+		return false;
+	uint32_t magic;
+	memcpy(&magic, buf, 4);
+	if (magic != FAT_MAGIC && magic != FAT_CIGAM)
+		return false;
+
+	bool swap = (magic == FAT_CIGAM);
+	const struct fat_header *fh = (const struct fat_header*)buf;
+	uint32_t nfat = swap ? ntohl(fh->nfat_arch) : fh->nfat_arch;
+	if (sizeof(struct fat_header) + (size_t)nfat * sizeof(struct fat_arch) > size)
+		return false;
+
+	const struct fat_arch *archs = (const struct fat_arch*)(buf + sizeof(struct fat_header));
+	for (uint32_t i = 0; i < nfat; i++)
+	{
+		uint32_t cpu = swap ? ntohl((uint32_t)archs[i].cputype) : (uint32_t)archs[i].cputype;
+		if (cpu == CPU_TYPE_X86_64)
+		{
+			uint32_t off = swap ? ntohl(archs[i].offset) : archs[i].offset;
+			uint32_t sz  = swap ? ntohl(archs[i].size)   : archs[i].size;
+			if ((size_t)off + (size_t)sz <= size)
+			{
+				*slice_off = off;
+				*slice_size = sz;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+#endif
 
 static MetaResult
 run_code_pipeline(const uint8_t *code, size_t size, const MetaOptions *opts, bool analyze_only)
@@ -170,14 +212,28 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 	if (fmt == META_FORMAT_RAW_CODE)
 		return meta_mutate_code(buf, size, &local_opts);
 
-	uint8_t *work_buf = malloc(size);
+	size_t work_off = 0;
+	size_t work_size = size;
+#ifdef __APPLE__
+	if (fmt == META_FORMAT_MACHO64)
+	{
+		size_t fat_off = 0, fat_sz = 0;
+		if (extract_x86_64_from_fat(buf, size, &fat_off, &fat_sz))
+		{
+			work_off = fat_off;
+			work_size = fat_sz;
+		}
+	}
+#endif
+
+	uint8_t *work_buf = malloc(work_size);
 	if (!work_buf)
 	{
 		res.status = META_ERR_OUT_OF_MEMORY;
-		snprintf(res.error_msg, sizeof(res.error_msg), "Failed to allocate %zu bytes", size);
+		snprintf(res.error_msg, sizeof(res.error_msg), "Failed to allocate %zu bytes", work_size);
 		return res;
 	}
-	memcpy(work_buf, buf, size);
+	memcpy(work_buf, buf + work_off, work_size);
 
 	if (local_opts.verbose)
 		meta_print_banner();
@@ -185,12 +241,12 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 	MetaStatus st = META_ERR_UNSUPPORTED_FORMAT;
 	if (fmt == META_FORMAT_ELF64)
 	{
-		st = rewrite_elf64_buffer(work_buf, size, &local_opts, &res.stats,
+		st = rewrite_elf64_buffer(work_buf, work_size, &local_opts, &res.stats,
 		                          res.error_msg, sizeof(res.error_msg));
 	}
 	else if (fmt == META_FORMAT_MACHO64)
 	{
-		st = rewrite_macho_buffer(work_buf, size, &local_opts, &res.stats,
+		st = rewrite_macho_buffer(work_buf, work_size, &local_opts, &res.stats,
 		                          res.error_msg, sizeof(res.error_msg));
 	}
 	else
@@ -208,8 +264,8 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 
 	res.status = META_OK;
 	res.data = work_buf;
-	res.size = size;
-	res.alloc_size = size;
+	res.size = work_size;
+	res.alloc_size = work_size;
 	res.is_mmap = false;
 	return res;
 }
