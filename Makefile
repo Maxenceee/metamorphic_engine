@@ -14,17 +14,14 @@ $(error Error: $(ZYDIS_DIR) directory not found. Run: git submodule update --ini
 endif
 
 UNAME_S         := $(shell uname -s)
-ASM             := nasm
 AR              := ar
 RM              := rm -rf
 
 ifeq ($(UNAME_S), Darwin)
 	CC          := cc -arch x86_64
-	ASMFLAGS    := -f macho64 -D __APPLE__
 	LFLAGS      :=
 else
 	CC          := cc
-	ASMFLAGS    := -f elf64 -D __LINUX__
 	LFLAGS      := -no-pie
 endif
 
@@ -37,11 +34,9 @@ ALL_CFLAGS      := $(CFLAGS) $(DEPSFLAGS) $(INCLUDES)
 CLI_DIR         := $(SOURCES_DIR)/cli
 LIB_SRCS        := $(shell find $(SOURCES_DIR) -name "*.c" -not -path "$(CLI_DIR)/*" 2>/dev/null)
 CLI_SRCS        := $(shell find $(CLI_DIR) -name "*.c" 2>/dev/null)
-ASM_SRCS        := $(shell find $(SOURCES_DIR) -name "*.asm" 2>/dev/null)
 
 LIB_OBJS        := $(patsubst $(SOURCES_DIR)/%.c, $(OBJ_DIR)/%.o, $(LIB_SRCS))
-CLI_OBJS        := $(patsubst $(SOURCES_DIR)/%.c, $(OBJ_DIR)/%.o, $(CLI_SRCS)) \
-                   $(patsubst $(SOURCES_DIR)/%.asm, $(OBJ_DIR)/%.o, $(ASM_SRCS))
+CLI_OBJS        := $(patsubst $(SOURCES_DIR)/%.c, $(OBJ_DIR)/%.o, $(CLI_SRCS))
 ALL_OBJS        := $(LIB_OBJS) $(CLI_OBJS)
 ALL_DEPS        := $(patsubst $(SOURCES_DIR)/%.c, $(OBJ_DIR)/%.d, $(LIB_SRCS) $(CLI_SRCS))
 
@@ -81,16 +76,6 @@ define compile_c
 	fi
 endef
 
-define compile_asm
-	@ERR=$$( $(ASM) $(ASMFLAGS) $(1) -o $(2) 2>&1 ); \
-	if [ $$? -ne 0 ]; then \
-		printf "\r\033[K   $(RED)✖ Error assembling $(1)$(RESET)\n\n%s\n" "$$ERR"; \
-		exit 1; \
-	elif [ -n "$$ERR" ]; then \
-		printf "\r\033[K   $(YELLOW)⚠ Warning in $(1)$(RESET)\n\n%s\n" "$$ERR"; \
-	fi
-endef
-
 define archive_lib
 	@printf "\r\033[K\n   $(BOLD)$(CYAN)Archiving $(LIB_NAME)...$(RESET)\n"
 	@$(RM) $(LIB_NAME)
@@ -120,11 +105,6 @@ $(OBJ_DIR)/%.o: $(SOURCES_DIR)/%.c Makefile
 	@mkdir -p $(@D)
 	$(call update_progress,$(YELLOW)Compiling C  $(RESET),$<)
 	$(call compile_c,$<,$@)
-
-$(OBJ_DIR)/%.o: $(SOURCES_DIR)/%.asm Makefile
-	@mkdir -p $(@D)
-	$(call update_progress,$(CYAN)Assembling   $(RESET),$<)
-	$(call compile_asm,$<,$@)
 
 $(LIB_NAME): $(LIB_OBJS)
 	$(call archive_lib)
