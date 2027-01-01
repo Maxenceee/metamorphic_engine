@@ -502,6 +502,8 @@ reorder_instructions(BasicBlock *bb, const MetaOptions *opts, MetaStats *stats)
 			ZyanU64 addr_b = bb->meta[i].original_addr;
 			bb->meta[i].original_addr = addr_a;
 			bb->meta[i + 1].original_addr = addr_b;
+			bb->meta[i].was_reordered = true;
+			bb->meta[i + 1].was_reordered = true;
 
 			if (stats) stats->instrs_reordered++;
 			meta_log(opts, " [REORD]  0x%" PRIx64 " <-> 0x%" PRIx64 "\n", addr_a, addr_b);
@@ -574,6 +576,7 @@ insert_dead_code(BasicBlock *bb, const MetaOptions *opts, MetaStats *stats)
 				memset(&junk, 0, sizeof(junk));
 				junk.original_addr = bb->meta[i].original_addr;
 				junk.has_custom_request = true;
+				junk.is_junk = true;
 				junk.custom_request.machine_mode = ZYDIS_MACHINE_MODE_LONG_64;
 				junk.custom_request.mnemonic = ZYDIS_MNEMONIC_ADD;
 				junk.custom_request.operand_count = 2;

@@ -56,6 +56,8 @@ typedef struct MetaInstruction {
 
 	/* Optional encoder override for substitutions / junk instructions */
 	bool has_custom_request;
+	bool is_junk;
+	bool was_reordered;
 	ZydisEncoderRequest custom_request;
 } MetaInstruction;
 
@@ -102,6 +104,7 @@ typedef struct {
 } MutatedPayload;
 
 void	print_graph_cfg(ZydisFormatter* formatter, BasicBlock* bb, char* label);
+void	print_mutated_cfg(ZydisFormatter* formatter, BasicBlock* bb, char* label);
 void	print_graph_registers(BasicBlock* bb);
 MutatedPayload	analyze_payload(uint8_t* data, size_t length);
 MutatedPayload	analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,

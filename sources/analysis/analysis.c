@@ -1114,7 +1114,7 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 	if (flags & META_LOG_MUTATED_CFG)
 	{
 		printf("\n----------- Mutated Control Flow Graph -----------\n");
-		print_graph_cfg(&formatter, entry_bb, "ENTRY");
+		print_mutated_cfg(&formatter, entry_bb, "ENTRY");
 	}
 
 	bool show_emit = (flags & META_LOG_SUMMARY) != 0;
