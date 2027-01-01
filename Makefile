@@ -40,7 +40,11 @@ CLI_OBJS        := $(patsubst $(SOURCES_DIR)/%.c, $(OBJ_DIR)/%.o, $(CLI_SRCS))
 ALL_OBJS        := $(LIB_OBJS) $(CLI_OBJS)
 ALL_DEPS        := $(patsubst $(SOURCES_DIR)/%.c, $(OBJ_DIR)/%.d, $(LIB_SRCS) $(CLI_SRCS))
 
-TOTAL_FILES     := $(words $(ALL_OBJS))
+ifeq ($(MAKECMDGOALS), lib)
+	TOTAL_FILES := $(words $(LIB_OBJS))
+else
+	TOTAL_FILES := $(words $(ALL_OBJS))
+endif
 CURRENT_FILE    := 0
 
 BOLD            := \033[1m
@@ -95,6 +99,8 @@ endef
 
 all: $(LIB_NAME) $(NAME)
 
+lib: $(LIB_NAME)
+
 $(ZYDIS_LIB):
 	@printf "   $(BLUE)➤ Configuring and building Zydis...$(RESET)\n"
 	@mkdir -p $(ZYDIS_BUILD_DIR)
@@ -124,4 +130,4 @@ fclean: clean
 
 re: fclean all
 
-.PHONY: all clean fclean re
+.PHONY: all lib clean fclean re
