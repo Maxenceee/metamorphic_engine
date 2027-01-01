@@ -50,12 +50,12 @@ Compiler uniquement la bibliothèque statique :
 make lib
 ```
 
-Produit `libmetamorph.a` (nécessite également `zydis/build/libZydis.a`, compilé automatiquement par `make`).
+Produit `libmetamorph.a` (Zydis est directement embarqué dans l'archive statique).
 
 Lier un programme C externe avec `libmetamorph` :
 
 ```sh
-cc -I includes votre_programme.c libmetamorph.a zydis/build/libZydis.a -o votre_programme
+cc -I includes votre_programme.c libmetamorph.a -o votre_programme
 ```
 
 Sous macOS (Apple Silicon / Rosetta 2), compiler en x86-64 avec `-arch x86_64`.

@@ -83,13 +83,19 @@ endef
 define archive_lib
 	@printf "\r\033[K\n   $(BOLD)$(CYAN)Archiving $(LIB_NAME)...$(RESET)\n"
 	@$(RM) $(LIB_NAME)
-	@$(AR) rcs $(LIB_NAME) $(LIB_OBJS)
+	@if [ "$(UNAME_S)" = "Darwin" ]; then \
+		libtool -static -o $(LIB_NAME) $(LIB_OBJS) $(ZYDIS_LIB); \
+	else \
+		{ printf "CREATE $(LIB_NAME)\nADDLIB $(ZYDIS_LIB)\n"; \
+		  for obj in $(LIB_OBJS); do printf "ADDMOD %s\n" "$$obj"; done; \
+		  printf "SAVE\nEND\n"; } | $(AR) -M; \
+	fi
 	@printf "   $(GREEN)✔ $(LIB_NAME) built!$(RESET) $(DIM)(%s)$(RESET)\n" "$(call get_file_size,$(LIB_NAME))"
 endef
 
 define link_binary
 	@printf "   $(BOLD)$(BLUE)Linking $(NAME)...$(RESET)\n"
-	@ERR=$$( $(CC) -fdiagnostics-color=always $(ALL_CFLAGS) $(CLI_OBJS) $(LIB_NAME) $(ZYDIS_LIB) -o $(NAME) $(LFLAGS) 2>&1 ); \
+	@ERR=$$( $(CC) -fdiagnostics-color=always $(ALL_CFLAGS) $(CLI_OBJS) $(LIB_NAME) -o $(NAME) $(LFLAGS) 2>&1 ); \
 	if [ $$? -ne 0 ] || [ ! -f $(NAME) ]; then \
 		printf "   $(RED)✖ Failed to link $(NAME)$(RESET)\n\n%s\n" "$$ERR"; \
 		exit 1; \
@@ -112,10 +118,10 @@ $(OBJ_DIR)/%.o: $(SOURCES_DIR)/%.c Makefile
 	$(call update_progress,$(YELLOW)Compiling C  $(RESET),$<)
 	$(call compile_c,$<,$@)
 
-$(LIB_NAME): $(LIB_OBJS)
+$(LIB_NAME): $(ZYDIS_LIB) $(LIB_OBJS)
 	$(call archive_lib)
 
-$(NAME): $(ZYDIS_LIB) $(LIB_NAME) $(CLI_OBJS)
+$(NAME): $(LIB_NAME) $(CLI_OBJS)
 	$(call link_binary)
 
 -include $(ALL_DEPS)
