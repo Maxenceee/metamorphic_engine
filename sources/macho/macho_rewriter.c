@@ -147,7 +147,7 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	if (entry_count == 0)
 		entries[entry_count++] = 0;
 
-	if (opts && opts->verbose)
+	if (opts && opts->verbose && (opts->log_flags & META_LOG_SUMMARY))
 		printf("[*] Mach-O __text: vmaddr=0x%" PRIx64 " fileoff=0x%" PRIx64 " size=%" PRIu64 " bytes (%zu functions)\n",
 		       text_vmaddr, text_fileoff, text_size, entry_count);
 

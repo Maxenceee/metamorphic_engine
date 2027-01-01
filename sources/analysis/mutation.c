@@ -5,7 +5,9 @@
 static void
 meta_log(const MetaOptions *opts, const char *fmt, ...)
 {
-	if (!opts || (!opts->verbose && !opts->log_cb))
+	if (!opts) return;
+	bool want_muts = opts->verbose && (opts->log_flags & META_LOG_MUTATIONS);
+	if (!want_muts && !opts->log_cb)
 		return;
 
 	va_list ap;
@@ -16,7 +18,7 @@ meta_log(const MetaOptions *opts, const char *fmt, ...)
 		vsnprintf(buf, sizeof(buf), fmt, ap);
 		opts->log_cb(buf, opts->log_user_data);
 	}
-	else if (opts->verbose)
+	else if (want_muts)
 	{
 		vprintf(fmt, ap);
 	}

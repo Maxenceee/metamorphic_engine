@@ -89,6 +89,22 @@ Format d'entrée / sortie :
 | `META_FORMAT_MACHO64` | Force le parseur Mach-O 64 (`x86_64`). |
 | `META_FORMAT_RAW_CODE` | Traite le buffer comme du code machine x86-64 brut. |
 
+### `MetaLogFlags`
+
+Bitmask de contrôle des sections affichées lorsque `verbose == true` :
+
+| Flag | Description |
+| :--- | :--- |
+| `META_LOG_NONE` | Aucun affichage. |
+| `META_LOG_BANNER` | Bannière ASCII. |
+| `META_LOG_CFG` | Control Flow Graph initial. |
+| `META_LOG_REGISTERS` | Register Usage Analysis (`GEN`/`KILL`/`LIVE`). |
+| `META_LOG_MUTATIONS` | Trace par bloc (`Mutating Block *`). |
+| `META_LOG_MUTATED_CFG` | Mutated Control Flow Graph (diff `[-]`/`[+]`). |
+| `META_LOG_SUMMARY` | Lignes de résumé (taille, encodage, fichier écrit). |
+| `META_LOG_DEFAULT` | `BANNER \| REGISTERS \| MUTATED_CFG \| SUMMARY`. |
+| `META_LOG_ALL` | Toutes les sections. |
+
 ### `MetaLogCallback`
 
 ```c
@@ -123,7 +139,8 @@ Structure de configuration (initialiser avec `meta_default_options()`) :
 | Champ | Type | Défaut | Description |
 | :--- | :--- | :--- | :--- |
 | `seed` | `uint32_t` | `0` | Graine RNG (`0` = `time(NULL)`). |
-| `verbose` | `bool` | `false` | Affiche bannière, CFG, liveness et diff sur `stdout`. |
+| `verbose` | `bool` | `false` | Active l'affichage selon `log_flags`. |
+| `log_flags` | `uint32_t` | `META_LOG_DEFAULT` | Bitmask `MetaLogFlags` des sections à afficher. |
 | `enable_renaming` | `bool` | `true` | Active le renommage de registres. |
 | `enable_substitution` | `bool` | `true` | Active la substitution d'instructions. |
 | `enable_reordering` | `bool` | `true` | Active le réordonnancement d'instructions. |

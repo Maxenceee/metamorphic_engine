@@ -23,6 +23,7 @@ meta_default_options(void)
 	memset(&opts, 0, sizeof(opts));
 	opts.seed = 0;
 	opts.verbose = false;
+	opts.log_flags = META_LOG_DEFAULT;
 	opts.enable_renaming = true;
 	opts.enable_substitution = true;
 	opts.enable_reordering = true;
@@ -142,7 +143,7 @@ run_code_pipeline(const uint8_t *code, size_t size, const MetaOptions *opts, boo
 	MetaOptions local_opts = opts ? *opts : meta_default_options();
 	apply_seed(&local_opts);
 
-	if (local_opts.verbose)
+	if (local_opts.verbose && (local_opts.log_flags & META_LOG_BANNER))
 		meta_print_banner();
 
 	ZyanU64 runtime_base = (local_opts.runtime_base != 0) ? local_opts.runtime_base : (ZyanU64)(uintptr_t)code;
@@ -235,7 +236,7 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 	}
 	memcpy(work_buf, buf + work_off, work_size);
 
-	if (local_opts.verbose)
+	if (local_opts.verbose && (local_opts.log_flags & META_LOG_BANNER))
 		meta_print_banner();
 
 	MetaStatus st = META_ERR_UNSUPPORTED_FORMAT;
@@ -363,7 +364,7 @@ meta_mutate_file_ex(const char *input_path, const char *output_path,
 	(void)fmt;
 #endif
 
-	if (local_opts.verbose)
+	if (local_opts.verbose && (local_opts.log_flags & META_LOG_SUMMARY))
 		printf("[+] Mutated binary written to %s\n", output_path);
 
 	return META_OK;

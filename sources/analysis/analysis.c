@@ -1057,6 +1057,7 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
                     const MetaOptions* opts, bool analyze_only)
 {
 	bool verbose = !opts || opts->verbose;
+	uint32_t flags = verbose ? (opts ? opts->log_flags : META_LOG_DEFAULT) : 0;
 	bool fit_in_place = opts && opts->fit_in_place;
 	MetaStats stats;
 	memset(&stats, 0, sizeof(stats));
@@ -1064,7 +1065,7 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 	stats.functions_total = entry_count;
 
 	clear_cache();
-	if (verbose)
+	if (flags & META_LOG_SUMMARY)
 		printf("\nAnalyzing code at 0x%" PRIx64 " (size: %zu bytes, entries: %zu)\n",
 		       runtime_base, length, entry_count);
 
@@ -1079,17 +1080,19 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 	analyze_liveness(all_blocks);
 	stats.blocks_total = vector_size(all_blocks);
 
-	if (verbose)
+	if (flags & META_LOG_SUMMARY)
 		printf("Control-flow analysis completed. Total blocks: %zu\n", vector_size(all_blocks));
 
 	ZydisFormatter formatter;
 	ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
 
-	if (verbose)
+	if (flags & META_LOG_CFG)
 	{
 		printf("\n----------- Control Flow Graph -----------\n");
 		print_graph_cfg(&formatter, entry_bb, "ENTRY");
-
+	}
+	if (flags & META_LOG_REGISTERS)
+	{
 		printf("\n----------- Register Usage Analysis -----------\n");
 		print_graph_registers(entry_bb);
 	}
@@ -1103,20 +1106,21 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 		return result;
 	}
 
-	if (verbose)
+	if (flags & META_LOG_MUTATIONS)
 		printf("\n----------- Starting Mutation -----------\n");
 
 	mutate_all(&cache, entry_bb, opts, &stats);
 
-	if (verbose)
+	if (flags & META_LOG_MUTATED_CFG)
 	{
 		printf("\n----------- Mutated Control Flow Graph -----------\n");
 		print_graph_cfg(&formatter, entry_bb, "ENTRY");
 	}
 
+	bool show_emit = (flags & META_LOG_SUMMARY) != 0;
 	result = fit_in_place
-		? emit_mutated_in_place(data, length, runtime_base, entry_offsets, entry_count, verbose, &stats)
-		: emit_mutated_payload(data, length, verbose, &stats);
+		? emit_mutated_in_place(data, length, runtime_base, entry_offsets, entry_count, show_emit, &stats)
+		: emit_mutated_payload(data, length, show_emit, &stats);
 
 	vector_delete(all_blocks);
 	clear_cache();

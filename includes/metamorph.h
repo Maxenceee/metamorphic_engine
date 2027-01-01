@@ -30,6 +30,19 @@ typedef enum {
 	META_FORMAT_RAW_CODE
 } MetaFormat;
 
+typedef enum {
+	META_LOG_NONE        = 0,
+	META_LOG_BANNER      = (1u << 0), /* ASCII Phoenix banner */
+	META_LOG_CFG         = (1u << 1), /* Initial Control Flow Graph */
+	META_LOG_REGISTERS   = (1u << 2), /* Register Usage Analysis (GEN/KILL/LIVE) */
+	META_LOG_MUTATIONS   = (1u << 3), /* Per-block mutation trace (Mutating Block *) */
+	META_LOG_MUTATED_CFG = (1u << 4), /* Mutated Control Flow Graph (diff view) */
+	META_LOG_SUMMARY     = (1u << 5), /* Encoding & output summary lines */
+
+	META_LOG_DEFAULT     = META_LOG_BANNER | META_LOG_REGISTERS | META_LOG_MUTATED_CFG | META_LOG_SUMMARY,
+	META_LOG_ALL         = 0x3Fu
+} MetaLogFlags;
+
 typedef void (*MetaLogCallback)(const char *msg, void *user_data);
 
 typedef struct {
@@ -47,7 +60,8 @@ typedef struct {
 
 typedef struct {
 	uint32_t        seed;               /* RNG seed (0 = current time) */
-	bool            verbose;            /* Print CFG, liveness & mutation diff */
+	bool            verbose;            /* Master verbose switch */
+	uint32_t        log_flags;          /* Bitmask of MetaLogFlags (default: META_LOG_DEFAULT) */
 
 	/* Mutation pass toggles */
 	bool            enable_renaming;
