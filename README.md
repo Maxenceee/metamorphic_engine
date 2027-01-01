@@ -1,8 +1,65 @@
 # metamorphic_engine
 
+Moteur métamorphique **x86-64** (analyse CFG/liveness + ré-encodage/relocalisation via **Zydis**) fourni sous forme de bibliothèque statique (`libmetamorph.a`) et d'outil CLI (`metamorph`).
 
-1 Instruction Substitution: Replacing instructions with equivalent ones. For example, replacing ADD EAX, 1 with INC EAX.
-2. Instruction Reordering: Changing the order of independent instructions without affecting the program's outcome.
-3. Code Expansion and Contraction: Adding redundant code (nop instructions) or removing unnecessary parts of the code.
-4. Register Renaming: Using different registers for the same operations in different iterations.
-5. Control Flow Obfuscation: Altering the flow of control within the program, such as using conditional jumps and loops differently.
+Supporte les binaires **ELF64 (`x86_64`)** (Linux), **Mach-O 64 (`x86_64`)** (macOS) ainsi que les buffers de code machine brut en mémoire.
+
+## Passes de mutation
+
+1. **Register Renaming** : renommage intra-bloc et inter-blocs (def-use web) des registres caller-saved avec respect de l'ABI System V AMD64 et des opérandes implicites.
+2. **Instruction Substitution** : remplacements sémantiquement équivalents (`xor` ↔ `sub`, `inc` ↔ `add 1`, `test` ↔ `or`) conditionnés à la liveness de `RFLAGS`.
+3. **Instruction Reordering** : permutation d'instructions adjacentes indépendantes (RAW/WAR/WAW, `RFLAGS`, mémoire).
+4. **Dead Code Insertion** : insertion d'opérations neutres sur des registres morts (mode buffer/relocalisé).
+
+## Build
+
+```sh
+git submodule update --init --recursive
+make
+```
+
+Produit `libmetamorph.a` et le binaire `metamorph` (`make clean`, `make fclean`, `make re`).
+
+## Utilisation CLI
+
+```sh
+./metamorph <input_bin> <output_bin> [options]
+```
+
+Options :
+- `-q`, `--quiet` : désactive l'affichage détaillé (CFG, liveness, diff de mutations)
+- `--seed <N>` : graine RNG
+- `--no-rename`, `--no-sub`, `--no-reord`, `--no-junk` : désactive une passe spécifique
+- `-h`, `--help` : aide
+
+## Utilisation en bibliothèque (`includes/metamorph.h`)
+
+Lier avec `libmetamorph.a` et `zydis/build/libZydis.a` (`-I includes`).
+
+```c
+#include "metamorph.h"
+
+MetaOptions opts = meta_default_options();
+opts.seed = 42;
+opts.verbose = true;
+
+/* 1. Mutation d'un binaire ELF64 / Mach-O sur disque */
+char err[256];
+MetaStatus st = meta_mutate_file("input.elf", "output.elf", &opts, err, sizeof(err));
+
+/* 2. Mutation d'un binaire déjà chargé en mémoire */
+MetaResult bin_res = meta_mutate_binary_buffer(buf, buf_size, &opts);
+meta_free_result(&bin_res);
+
+/* 3. Mutation d'un buffer de code x86-64 brut (exécutable) */
+MetaResult code_res = meta_mutate_code(code, code_size, &opts);
+// ((void (*)(void))code_res.data)();
+meta_free_result(&code_res);
+```
+
+## Tests
+
+```sh
+python3 tests/run_pipeline.py          # Programmes C (-O0/-O2, Gen-1 & Gen-2)
+python3 tests/run_system_pipeline.py   # Binaires système (echo, cat, ls, cp, mv, wc, sort)
+```
