@@ -39,7 +39,7 @@ typedef enum {
 	META_LOG_MUTATED_CFG = (1u << 4), /* Mutated Control Flow Graph (diff view) */
 	META_LOG_SUMMARY     = (1u << 5), /* Encoding & output summary lines */
 
-	META_LOG_DEFAULT     = META_LOG_BANNER | META_LOG_REGISTERS | META_LOG_MUTATED_CFG | META_LOG_SUMMARY,
+	META_LOG_DEFAULT     = META_LOG_BANNER | META_LOG_SUMMARY,
 	META_LOG_ALL         = 0x3Fu
 } MetaLogFlags;
 

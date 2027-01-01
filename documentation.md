@@ -102,7 +102,7 @@ Bitmask de contrôle des sections affichées lorsque `verbose == true` :
 | `META_LOG_MUTATIONS` | Trace par bloc (`Mutating Block *`). |
 | `META_LOG_MUTATED_CFG` | Mutated Control Flow Graph (diff `[-]`/`[+]`). |
 | `META_LOG_SUMMARY` | Lignes de résumé (taille, encodage, fichier écrit). |
-| `META_LOG_DEFAULT` | `BANNER \| REGISTERS \| MUTATED_CFG \| SUMMARY`. |
+| `META_LOG_DEFAULT` | `BANNER \| SUMMARY` (bannière et infos fonctionnelles uniquement). |
 | `META_LOG_ALL` | Toutes les sections. |
 
 ### `MetaLogCallback`

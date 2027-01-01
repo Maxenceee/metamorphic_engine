@@ -12,13 +12,13 @@ print_usage(const char *prog)
 	fprintf(stderr, "Usage:\n");
 	fprintf(stderr, "  %s <input_bin> <output_bin> [options]\n\n", prog);
 	fprintf(stderr, "Options:\n");
-	fprintf(stderr, "  -q, --quiet       Disable all verbose output\n");
-	fprintf(stderr, "  --only-diff       Show only Mutated CFG and summary\n");
-	fprintf(stderr, "  --show-cfg        Include initial Control Flow Graph\n");
-	fprintf(stderr, "  --show-muts       Include per-block mutation trace\n");
-	fprintf(stderr, "  --no-regs         Hide Register Usage Analysis\n");
+	fprintf(stderr, "  -q, --quiet       Disable all output\n");
+	fprintf(stderr, "  --show-cfg        Show initial Control Flow Graph\n");
+	fprintf(stderr, "  --show-regs       Show Register Usage Analysis\n");
+	fprintf(stderr, "  --show-muts       Show per-block mutation trace\n");
+	fprintf(stderr, "  --show-diff       Show Mutated Control Flow Graph diff\n");
+	fprintf(stderr, "  --log-all         Show all analysis and mutation sections\n");
 	fprintf(stderr, "  --no-banner       Hide ASCII banner\n");
-	fprintf(stderr, "  --log-all         Enable all log sections\n");
 	fprintf(stderr, "  --seed <N>        Set RNG seed (default: current time)\n");
 	fprintf(stderr, "  --rate <0-100>    Mutation intensity percentage (default: 100)\n");
 	fprintf(stderr, "  --stats           Print mutation statistics summary\n");
@@ -57,14 +57,14 @@ main(int argc, char **argv)
 	{
 		if (strcmp(argv[i], "--quiet") == 0 || strcmp(argv[i], "-q") == 0)
 			opts.verbose = false;
-		else if (strcmp(argv[i], "--only-diff") == 0)
-			opts.log_flags = META_LOG_MUTATED_CFG | META_LOG_SUMMARY;
 		else if (strcmp(argv[i], "--show-cfg") == 0)
 			opts.log_flags |= META_LOG_CFG;
+		else if (strcmp(argv[i], "--show-regs") == 0)
+			opts.log_flags |= META_LOG_REGISTERS;
 		else if (strcmp(argv[i], "--show-muts") == 0)
 			opts.log_flags |= META_LOG_MUTATIONS;
-		else if (strcmp(argv[i], "--no-regs") == 0)
-			opts.log_flags &= ~META_LOG_REGISTERS;
+		else if (strcmp(argv[i], "--show-diff") == 0)
+			opts.log_flags |= META_LOG_MUTATED_CFG;
 		else if (strcmp(argv[i], "--no-banner") == 0)
 			opts.log_flags &= ~META_LOG_BANNER;
 		else if (strcmp(argv[i], "--log-all") == 0)

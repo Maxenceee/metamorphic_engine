@@ -30,10 +30,8 @@ Produit `libmetamorph.a` et le binaire `metamorph` (`make clean`, `make fclean`,
 
 Options :
 - `-q`, `--quiet` : désactive tout affichage
-- `--only-diff` : n'affiche que le `Mutated Control Flow Graph` et le résumé
-- `--show-cfg` / `--show-muts` : ajoute le CFG initial / les traces `Mutating Block`
-- `--no-regs` / `--no-banner` : masque l'analyse registres / la bannière
-- `--log-all` : affiche toutes les sections
+- `--show-cfg` / `--show-regs` / `--show-muts` / `--show-diff` : affiche respectivement le CFG initial, l'analyse registres, les traces par bloc, ou le CFG muté (diff)
+- `--log-all` / `--no-banner` : affiche toutes les sections / masque la bannière
 - `--seed <N>` : graine RNG
 - `--rate <0-100>` : intensité de mutation (défaut : 100)
 - `--stats` : affiche les métriques de mutation
