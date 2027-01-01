@@ -10,7 +10,7 @@ extern "C" {
 #endif
 
 #define METAMORPH_VERSION_MAJOR 1
-#define METAMORPH_VERSION_MINOR 0
+#define METAMORPH_VERSION_MINOR 1
 #define METAMORPH_VERSION_PATCH 0
 
 typedef enum {
@@ -30,39 +30,64 @@ typedef enum {
 	META_FORMAT_RAW_CODE
 } MetaFormat;
 
+typedef void (*MetaLogCallback)(const char *msg, void *user_data);
+
 typedef struct {
-	uint32_t       seed;              /* RNG seed (0 = current time) */
-	bool           verbose;           /* Print CFG, liveness & mutation diff */
+	size_t functions_total;
+	size_t functions_mutated;
+	size_t functions_reverted;
+	size_t blocks_total;
+	size_t regs_renamed;
+	size_t instrs_substituted;
+	size_t instrs_reordered;
+	size_t junk_inserted;
+	size_t original_code_size;
+	size_t mutated_code_size;
+} MetaStats;
+
+typedef struct {
+	uint32_t        seed;               /* RNG seed (0 = current time) */
+	bool            verbose;            /* Print CFG, liveness & mutation diff */
 
 	/* Mutation pass toggles */
-	bool           enable_renaming;
-	bool           enable_substitution;
-	bool           enable_reordering;
-	bool           enable_dead_code;  /* Only active when fit_in_place == false */
+	bool            enable_renaming;
+	bool            enable_substitution;
+	bool            enable_reordering;
+	bool            enable_dead_code;   /* Only active when fit_in_place == false */
+
+	/* Fine-grained mutation controls */
+	uint8_t         mutation_rate;      /* Intensity 0..100 (default: 100) */
+	uint8_t         max_junk_per_block; /* Max dead-code insertions per block (default: 1) */
+	const uint64_t *excluded_offsets;   /* Function/block offsets to skip */
+	size_t          excluded_count;
+
+	/* Optional log callback (NULL = stdout when verbose) */
+	MetaLogCallback log_cb;
+	void           *log_user_data;
 
 	/* Code emission options */
-	bool           fit_in_place;      /* Preserve function slots in-place */
-	bool           resign_macho;      /* Run ad-hoc codesign on macOS Mach-O */
-	MetaFormat     format;            /* File/buffer format (default: AUTO) */
+	bool            fit_in_place;       /* Preserve function slots in-place */
+	bool            resign_macho;       /* Run ad-hoc codesign on macOS Mach-O */
+	MetaFormat      format;             /* File/buffer format (default: AUTO) */
 
 	/* Raw code buffer options (used by meta_mutate_code / META_FORMAT_RAW_CODE) */
-	uint64_t       runtime_base;      /* Virtual base address (0 = buffer addr) */
-	const uint64_t *entry_offsets;    /* Optional function entry offsets */
-	size_t         entry_count;       /* Number of entries (0 = single entry at 0) */
+	uint64_t        runtime_base;       /* Virtual base address (0 = buffer addr) */
+	const uint64_t *entry_offsets;      /* Optional function entry offsets */
+	size_t          entry_count;        /* Number of entries (0 = single entry at 0) */
 } MetaOptions;
 
 typedef struct {
 	MetaStatus status;
-	uint8_t   *data;                  /* Output buffer (executable if raw & !fit_in_place) */
-	size_t     size;                  /* Output size in bytes */
-	bool       is_mmap;               /* Internal: tracks mmap vs malloc for meta_free_result */
-	size_t     alloc_size;            /* Internal: mmap allocation size */
+	uint8_t   *data;                    /* Output buffer (executable if raw & !fit_in_place) */
+	size_t     size;                    /* Output size in bytes */
+	bool       is_mmap;                 /* Internal: tracks mmap vs malloc for meta_free_result */
+	size_t     alloc_size;              /* Internal: mmap allocation size */
+	MetaStats  stats;                   /* Analysis & mutation metrics */
 	char       error_msg[256];
 } MetaResult;
 
 /**
- * Returns a MetaOptions struct initialized with safe defaults
- * (all passes enabled, verbose=false, format=META_FORMAT_AUTO, resign_macho=true).
+ * Returns a MetaOptions struct initialized with safe defaults.
  */
 MetaOptions meta_default_options(void);
 
@@ -79,25 +104,34 @@ const char *meta_status_string(MetaStatus status);
 /**
  * Reads an ELF64 or Mach-O 64 binary from `input_path`, analyzes and mutates
  * its code section, and writes the mutated binary to `output_path`.
- * If `opts` is NULL, default options are used.
  */
 MetaStatus meta_mutate_file(const char *input_path, const char *output_path,
                             const MetaOptions *opts, char *err_buf, size_t err_buf_size);
 
 /**
+ * Extended version of `meta_mutate_file` that also populates `stats_out` (if non-NULL).
+ */
+MetaStatus meta_mutate_file_ex(const char *input_path, const char *output_path,
+                               const MetaOptions *opts, MetaStats *stats_out,
+                               char *err_buf, size_t err_buf_size);
+
+/**
  * Mutates an already-loaded binary file buffer (ELF64 or Mach-O 64).
- * On success, `result.data` holds the mutated file buffer (caller must call
- * `meta_free_result(&result)`).
+ * Caller must call `meta_free_result(&result)`.
  */
 MetaResult meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *opts);
 
 /**
  * Mutates a raw x86_64 machine-code buffer in memory.
- * When `opts->fit_in_place` is false (default for raw code), `result.data` is
- * an executable mmap buffer ready to be cast to a function pointer.
  * Caller must call `meta_free_result(&result)`.
  */
 MetaResult meta_mutate_code(const uint8_t *code, size_t size, const MetaOptions *opts);
+
+/**
+ * Analyzes a raw x86_64 code buffer (CFG + liveness) without mutating or emitting code.
+ * Populates `result.stats` (`blocks_total`, `original_code_size`, etc.).
+ */
+MetaResult meta_analyze_code(const uint8_t *code, size_t size, const MetaOptions *opts);
 
 /**
  * Frees any buffer owned by `result` (either malloc or mmap).

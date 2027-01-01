@@ -26,7 +26,7 @@ read_uleb128(const uint8_t **p, const uint8_t *end)
 
 MetaStatus
 rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opts,
-                     char *err_buf, size_t err_buf_size)
+                     MetaStats *stats_out, char *err_buf, size_t err_buf_size)
 {
 	if (!file_buf || file_size < sizeof(struct mach_header_64))
 	{
@@ -156,7 +156,7 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 
 	MutatedPayload mutated = analyze_code_buffer(
 		file_buf + text_fileoff, (size_t)text_size,
-		text_vmaddr, entries, entry_count, &local_opts
+		text_vmaddr, entries, entry_count, &local_opts, false
 	);
 	free(entries);
 
@@ -167,6 +167,9 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 		return META_ERR_MUTATION_FAILED;
 	}
 
+	if (stats_out)
+		*stats_out = mutated.stats;
+
 	memcpy(file_buf + text_fileoff, mutated.code, text_size);
 	free(mutated.code);
 	return META_OK;
@@ -174,9 +177,9 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 #else
 MetaStatus
 rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opts,
-                     char *err_buf, size_t err_buf_size)
+                     MetaStats *stats_out, char *err_buf, size_t err_buf_size)
 {
-	(void)file_buf; (void)file_size; (void)opts;
+	(void)file_buf; (void)file_size; (void)opts; (void)stats_out;
 	if (err_buf) snprintf(err_buf, err_buf_size, "Mach-O rewriting is only supported on macOS hosts");
 	return META_ERR_UNSUPPORTED_FORMAT;
 }

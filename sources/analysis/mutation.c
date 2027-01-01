@@ -1,5 +1,49 @@
 #include "analysis.h"
+#include <stdarg.h>
 #include <stdlib.h>
+
+static void
+meta_log(const MetaOptions *opts, const char *fmt, ...)
+{
+	if (!opts || (!opts->verbose && !opts->log_cb))
+		return;
+
+	va_list ap;
+	va_start(ap, fmt);
+	if (opts->log_cb)
+	{
+		char buf[512];
+		vsnprintf(buf, sizeof(buf), fmt, ap);
+		opts->log_cb(buf, opts->log_user_data);
+	}
+	else if (opts->verbose)
+	{
+		vprintf(fmt, ap);
+	}
+	va_end(ap);
+}
+
+static bool
+should_mutate(const MetaOptions *opts)
+{
+	uint8_t rate = opts ? opts->mutation_rate : 100;
+	if (rate >= 100) return true;
+	if (rate == 0) return false;
+	return (uint8_t)(rand() % 100) < rate;
+}
+
+static bool
+is_offset_excluded(uint64_t addr, const MetaOptions *opts)
+{
+	if (!opts || !opts->excluded_offsets || opts->excluded_count == 0)
+		return false;
+	for (size_t i = 0; i < opts->excluded_count; i++)
+	{
+		if (opts->excluded_offsets[i] == addr)
+			return true;
+	}
+	return false;
+}
 
 uint32_t
 get_reg_mask_bit(ZydisRegister reg)
@@ -227,7 +271,7 @@ find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask, 
 }
 
 static void
-global_register_swap_search(BlockVector *all_blocks, BasicBlock *bb)
+global_register_swap_search(BlockVector *all_blocks, BasicBlock *bb, const MetaOptions *opts, MetaStats *stats)
 {
 	uint32_t block_replacement_mask = 0;
 	for (int r = 0; r < ZYDIS_REGISTER_MAX_VALUE; r++)
@@ -267,6 +311,9 @@ global_register_swap_search(BlockVector *all_blocks, BasicBlock *bb)
 
 		if (!in && write)
 		{
+			if (!should_mutate(opts))
+				continue;
+
 			BasicBlock *web[1024];
 			int web_count = 0;
 			if (out && !collect_def_use_web(all_blocks, bb, mask, web, &web_count))
@@ -277,16 +324,17 @@ global_register_swap_search(BlockVector *all_blocks, BasicBlock *bb)
 			{
 				ZydisRegister new_reg = get_reg_from_mask_bit(new_reg_idx);
 				block_replacement_mask |= (1u << new_reg_idx);
+				if (stats) stats->regs_renamed++;
 
 				if (out)
 				{
-					printf(" [GLOBAL] %s -> %s (Web: %d blocks)\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx], web_count);
+					meta_log(opts, " [GLOBAL] %s -> %s (Web: %d blocks)\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx], web_count);
 					for (int w = 0; w < web_count; w++)
 						web[w]->rename_map[old_reg] = new_reg;
 				}
 				else
 				{
-					printf(" [LOCAL]  %s -> %s\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx]);
+					meta_log(opts, " [LOCAL]  %s -> %s\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx]);
 					bb->rename_map[old_reg] = new_reg;
 				}
 			}
@@ -300,7 +348,7 @@ global_register_swap_search(BlockVector *all_blocks, BasicBlock *bb)
  * while respecting RFLAGS liveness.
  */
 static void
-substitute_instructions(BasicBlock *bb)
+substitute_instructions(BasicBlock *bb, const MetaOptions *opts, MetaStats *stats)
 {
 	/* Compute backward RFLAGS liveness per instruction */
 	bool flags_live = bb->flags_live_out;
@@ -320,6 +368,8 @@ substitute_instructions(BasicBlock *bb)
 		MetaInstruction *m = &bb->meta[i];
 		if (m->has_custom_request || m->is_call || m->has_branch_target)
 			continue;
+		if (!should_mutate(opts))
+			continue;
 
 		ZydisMnemonic mn = m->instr.mnemonic;
 
@@ -337,7 +387,8 @@ substitute_instructions(BasicBlock *bb)
 				req.mnemonic = ZYDIS_MNEMONIC_SUB;
 				m->custom_request = req;
 				m->has_custom_request = true;
-				printf(" [SUB]    0x%" PRIx64 ": xor -> sub\n", m->original_addr);
+				if (stats) stats->instrs_substituted++;
+				meta_log(opts, " [SUB]    0x%" PRIx64 ": xor -> sub\n", m->original_addr);
 			}
 		}
 		/* 2. inc reg <-> add reg, 1 (when flags are dead) */
@@ -356,7 +407,8 @@ substitute_instructions(BasicBlock *bb)
 			req.operands[1].imm.s = 1;
 			m->custom_request = req;
 			m->has_custom_request = true;
-			printf(" [SUB]    0x%" PRIx64 ": inc -> add 1\n", m->original_addr);
+			if (stats) stats->instrs_substituted++;
+			meta_log(opts, " [SUB]    0x%" PRIx64 ": inc -> add 1\n", m->original_addr);
 		}
 		/* 3. test reg, reg -> or reg, reg (identical flags: ZF, SF, PF, CF=0, OF=0) */
 		else if (mn == ZYDIS_MNEMONIC_TEST &&
@@ -372,7 +424,8 @@ substitute_instructions(BasicBlock *bb)
 				req.mnemonic = ZYDIS_MNEMONIC_OR;
 				m->custom_request = req;
 				m->has_custom_request = true;
-				printf(" [SUB]    0x%" PRIx64 ": test -> or\n", m->original_addr);
+				if (stats) stats->instrs_substituted++;
+				meta_log(opts, " [SUB]    0x%" PRIx64 ": test -> or\n", m->original_addr);
 			}
 		}
 	}
@@ -429,13 +482,14 @@ can_swap_adjacent(const MetaInstruction *a, const MetaInstruction *b)
  * Permutes adjacent independent instructions inside a basic block.
  */
 static void
-reorder_instructions(BasicBlock *bb)
+reorder_instructions(BasicBlock *bb, const MetaOptions *opts, MetaStats *stats)
 {
 	if (bb->meta_count < 2) return;
 
 	for (size_t i = 0; i + 1 < bb->meta_count; i++)
 	{
-		if (can_swap_adjacent(&bb->meta[i], &bb->meta[i + 1]) && (rand() % 2 == 0))
+		if (can_swap_adjacent(&bb->meta[i], &bb->meta[i + 1]) &&
+		    (rand() % 2 == 0) && should_mutate(opts))
 		{
 			MetaInstruction tmp = bb->meta[i];
 			bb->meta[i] = bb->meta[i + 1];
@@ -447,7 +501,8 @@ reorder_instructions(BasicBlock *bb)
 			bb->meta[i].original_addr = addr_a;
 			bb->meta[i + 1].original_addr = addr_b;
 
-			printf(" [REORD]  0x%" PRIx64 " <-> 0x%" PRIx64 "\n", addr_a, addr_b);
+			if (stats) stats->instrs_reordered++;
+			meta_log(opts, " [REORD]  0x%" PRIx64 " <-> 0x%" PRIx64 "\n", addr_a, addr_b);
 			i++; /* Skip next to avoid double-swapping the same pair */
 		}
 	}
@@ -458,9 +513,12 @@ reorder_instructions(BasicBlock *bb)
  * Inserts semantically neutral instructions on dead registers when RFLAGS is dead.
  */
 static void
-insert_dead_code(BasicBlock *bb)
+insert_dead_code(BasicBlock *bb, const MetaOptions *opts, MetaStats *stats)
 {
 	if (bb->meta_count == 0) return;
+
+	uint8_t max_junk = (opts && opts->max_junk_per_block > 0) ? opts->max_junk_per_block : 1;
+	uint8_t inserted = 0;
 
 	uint32_t *live_before = calloc(bb->meta_count + 1, sizeof(uint32_t));
 	bool *flags_live_before = calloc(bb->meta_count + 1, sizeof(bool));
@@ -496,7 +554,7 @@ insert_dead_code(BasicBlock *bb)
 			}
 		}
 
-		if (dead_mask != 0 && !flags_live_before[i] && (rand() % 3 == 0))
+		if (dead_mask != 0 && !flags_live_before[i] && (rand() % 3 == 0) && should_mutate(opts))
 		{
 			int dead_idx = -1;
 			for (int r = 0; r < 16; r++)
@@ -534,10 +592,14 @@ insert_dead_code(BasicBlock *bb)
 					memmove(&bb->meta[i + 1], &bb->meta[i], sizeof(MetaInstruction) * (bb->meta_count - i));
 					bb->meta[i] = junk;
 					bb->meta_count++;
-					printf(" [JUNK]   0x%" PRIx64 ": inserted add %s, 0\n",
-					       junk.original_addr, REGISTER_NAMES[dead_idx]);
+					if (stats) stats->junk_inserted++;
+					meta_log(opts, " [JUNK]   0x%" PRIx64 ": inserted add %s, 0\n",
+					         junk.original_addr, REGISTER_NAMES[dead_idx]);
+					inserted++;
+					if (inserted >= max_junk)
+						break;
+					i++;
 				}
-				break;
 			}
 		}
 	}
@@ -551,33 +613,33 @@ mutate_registers(BasicBlock *bb)
 {
 	if (!bb) return;
 	BlockVector single = { &bb, 1, 1 };
-	global_register_swap_search(&single, bb);
+	global_register_swap_search(&single, bb, NULL, NULL);
 }
 
 void
-mutate_all(BlockVector *blocks, BasicBlock *entry, const MetaOptions *opts)
+mutate_all(BlockVector *blocks, BasicBlock *entry, const MetaOptions *opts, MetaStats *stats)
 {
 	(void)entry;
 	bool do_rename = !opts || opts->enable_renaming;
 	bool do_sub    = !opts || opts->enable_substitution;
 	bool do_reord  = !opts || opts->enable_reordering;
 	bool do_junk   = opts && opts->enable_dead_code && !opts->fit_in_place;
-	bool verbose   = !opts || opts->verbose;
 
 	for (size_t i = 0; i < blocks->size; i++)
 	{
 		BasicBlock *bb = blocks->items[i];
-		if (verbose)
-			printf("\n--- Mutating Block 0x%" PRIx64 " (%zu instrs) ---\n", bb->original_addr, bb->meta_count);
+		if (is_offset_excluded(bb->original_addr, opts))
+			continue;
+
+		meta_log(opts, "\n--- Mutating Block 0x%" PRIx64 " (%zu instrs) ---\n", bb->original_addr, bb->meta_count);
 		if (do_rename)
-			global_register_swap_search(blocks, bb);
+			global_register_swap_search(blocks, bb, opts, stats);
 		if (do_sub)
-			substitute_instructions(bb);
+			substitute_instructions(bb, opts, stats);
 		if (do_reord)
-			reorder_instructions(bb);
+			reorder_instructions(bb, opts, stats);
 		if (do_junk)
-			insert_dead_code(bb);
+			insert_dead_code(bb, opts, stats);
 	}
-	if (verbose)
-		printf("\nAll mutation passes completed.\n");
+	meta_log(opts, "\nAll mutation passes completed.\n");
 }

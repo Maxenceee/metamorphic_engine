@@ -7,7 +7,7 @@
 
 MetaStatus
 rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opts,
-                     char *err_buf, size_t err_buf_size)
+                     MetaStats *stats_out, char *err_buf, size_t err_buf_size)
 {
 	if (!file_buf || file_size < sizeof(Elf64_Ehdr_t))
 	{
@@ -103,6 +103,48 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 		}
 	}
 
+	/* Fallback for stripped ELF binaries: discover internal CALL targets in .text */
+	if (entry_count <= 1)
+	{
+		ZydisDecoder dec;
+		ZydisDecoderInit(&dec, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
+		ZydisDecodedInstruction instr;
+		ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
+		size_t off = 0;
+		const uint8_t *text_ptr = file_buf + text_off;
+
+		while (off < text_size)
+		{
+			if (ZYAN_SUCCESS(ZydisDecoderDecodeFull(&dec, text_ptr + off, text_size - off, &instr, operands)))
+			{
+				if (instr.mnemonic == ZYDIS_MNEMONIC_CALL && instr.operand_count_visible >= 1)
+				{
+					ZyanU64 target = 0;
+					if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], off, &target)) && target < text_size)
+					{
+						bool dup = false;
+						for (size_t k = 0; k < entry_count; k++)
+							if (entries[k] == target) { dup = true; break; }
+						if (!dup)
+						{
+							if (entry_count >= entry_cap)
+							{
+								entry_cap *= 2;
+								entries = realloc(entries, sizeof(ZyanU64) * entry_cap);
+							}
+							entries[entry_count++] = target;
+						}
+					}
+				}
+				off += instr.length;
+			}
+			else
+			{
+				off++;
+			}
+		}
+	}
+
 	if (entry_count == 0)
 		entries[entry_count++] = 0;
 
@@ -115,7 +157,7 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 
 	MutatedPayload mutated = analyze_code_buffer(
 		file_buf + text_off, (size_t)text_size,
-		text_addr, entries, entry_count, &local_opts
+		text_addr, entries, entry_count, &local_opts, false
 	);
 	free(entries);
 
@@ -125,6 +167,9 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 		free(mutated.code);
 		return META_ERR_MUTATION_FAILED;
 	}
+
+	if (stats_out)
+		*stats_out = mutated.stats;
 
 	memcpy(file_buf + text_off, mutated.code, text_size);
 	free(mutated.code);

@@ -31,6 +31,8 @@ Produit `libmetamorph.a` et le binaire `metamorph` (`make clean`, `make fclean`,
 Options :
 - `-q`, `--quiet` : désactive l'affichage détaillé (CFG, liveness, diff de mutations)
 - `--seed <N>` : graine RNG
+- `--rate <0-100>` : intensité de mutation (défaut : 100)
+- `--stats` : affiche les métriques de mutation
 - `--no-rename`, `--no-sub`, `--no-reord`, `--no-junk` : désactive une passe spécifique
 - `-h`, `--help` : aide
 
@@ -43,17 +45,20 @@ Lier avec `libmetamorph.a` et `zydis/build/libZydis.a` (`-I includes`).
 
 MetaOptions opts = meta_default_options();
 opts.seed = 42;
+opts.mutation_rate = 80;
 opts.verbose = true;
 
-/* 1. Mutation d'un binaire ELF64 / Mach-O sur disque */
+/* 1. Mutation d'un binaire ELF64 / Mach-O sur disque (+ stats) */
+MetaStats stats;
 char err[256];
-MetaStatus st = meta_mutate_file("input.elf", "output.elf", &opts, err, sizeof(err));
+MetaStatus st = meta_mutate_file_ex("input.elf", "output.elf", &opts, &stats, err, sizeof(err));
 
 /* 2. Mutation d'un binaire déjà chargé en mémoire */
 MetaResult bin_res = meta_mutate_binary_buffer(buf, buf_size, &opts);
 meta_free_result(&bin_res);
 
-/* 3. Mutation d'un buffer de code x86-64 brut (exécutable) */
+/* 3. Analyse seule ou mutation d'un buffer de code x86-64 brut */
+MetaResult info = meta_analyze_code(code, code_size, &opts);
 MetaResult code_res = meta_mutate_code(code, code_size, &opts);
 // ((void (*)(void))code_res.data)();
 meta_free_result(&code_res);

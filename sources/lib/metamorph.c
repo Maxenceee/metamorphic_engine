@@ -22,6 +22,12 @@ meta_default_options(void)
 	opts.enable_substitution = true;
 	opts.enable_reordering = true;
 	opts.enable_dead_code = true;
+	opts.mutation_rate = 100;
+	opts.max_junk_per_block = 1;
+	opts.excluded_offsets = NULL;
+	opts.excluded_count = 0;
+	opts.log_cb = NULL;
+	opts.log_user_data = NULL;
 	opts.fit_in_place = false;
 	opts.resign_macho = true;
 	opts.format = META_FORMAT_AUTO;
@@ -78,8 +84,8 @@ detect_format(const uint8_t *buf, size_t size, MetaFormat requested)
 	return META_FORMAT_AUTO;
 }
 
-MetaResult
-meta_mutate_code(const uint8_t *code, size_t size, const MetaOptions *opts)
+static MetaResult
+run_code_pipeline(const uint8_t *code, size_t size, const MetaOptions *opts, bool analyze_only)
 {
 	MetaResult res;
 	memset(&res, 0, sizeof(res));
@@ -107,8 +113,15 @@ meta_mutate_code(const uint8_t *code, size_t size, const MetaOptions *opts)
 	                     : 1;
 
 	MutatedPayload mp = analyze_code_buffer(
-		(uint8_t*)code, size, runtime_base, entries, entry_count, &local_opts
+		(uint8_t*)code, size, runtime_base, entries, entry_count, &local_opts, analyze_only
 	);
+
+	res.stats = mp.stats;
+	if (analyze_only)
+	{
+		res.status = META_OK;
+		return res;
+	}
 
 	if (!mp.code || mp.size == 0)
 	{
@@ -123,6 +136,18 @@ meta_mutate_code(const uint8_t *code, size_t size, const MetaOptions *opts)
 	res.alloc_size = mp.alloc_size;
 	res.is_mmap = mp.is_mmap;
 	return res;
+}
+
+MetaResult
+meta_mutate_code(const uint8_t *code, size_t size, const MetaOptions *opts)
+{
+	return run_code_pipeline(code, size, opts, false);
+}
+
+MetaResult
+meta_analyze_code(const uint8_t *code, size_t size, const MetaOptions *opts)
+{
+	return run_code_pipeline(code, size, opts, true);
 }
 
 MetaResult
@@ -160,15 +185,18 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 	MetaStatus st = META_ERR_UNSUPPORTED_FORMAT;
 	if (fmt == META_FORMAT_ELF64)
 	{
-		st = rewrite_elf64_buffer(work_buf, size, &local_opts, res.error_msg, sizeof(res.error_msg));
+		st = rewrite_elf64_buffer(work_buf, size, &local_opts, &res.stats,
+		                          res.error_msg, sizeof(res.error_msg));
 	}
 	else if (fmt == META_FORMAT_MACHO64)
 	{
-		st = rewrite_macho_buffer(work_buf, size, &local_opts, res.error_msg, sizeof(res.error_msg));
+		st = rewrite_macho_buffer(work_buf, size, &local_opts, &res.stats,
+		                          res.error_msg, sizeof(res.error_msg));
 	}
 	else
 	{
-		snprintf(res.error_msg, sizeof(res.error_msg), "Unrecognized binary format (expected ELF64 or Mach-O 64)");
+		snprintf(res.error_msg, sizeof(res.error_msg),
+		         "Unrecognized binary format (expected ELF64 or Mach-O 64)");
 	}
 
 	if (st != META_OK)
@@ -187,8 +215,9 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 }
 
 MetaStatus
-meta_mutate_file(const char *input_path, const char *output_path,
-                 const MetaOptions *opts, char *err_buf, size_t err_buf_size)
+meta_mutate_file_ex(const char *input_path, const char *output_path,
+                    const MetaOptions *opts, MetaStats *stats_out,
+                    char *err_buf, size_t err_buf_size)
 {
 	if (!input_path || !output_path)
 	{
@@ -243,6 +272,9 @@ meta_mutate_file(const char *input_path, const char *output_path,
 		return res.status;
 	}
 
+	if (stats_out)
+		*stats_out = res.stats;
+
 	FILE *out = fopen(output_path, "wb");
 	if (!out)
 	{
@@ -279,6 +311,13 @@ meta_mutate_file(const char *input_path, const char *output_path,
 		printf("[+] Mutated binary written to %s\n", output_path);
 
 	return META_OK;
+}
+
+MetaStatus
+meta_mutate_file(const char *input_path, const char *output_path,
+                 const MetaOptions *opts, char *err_buf, size_t err_buf_size)
+{
+	return meta_mutate_file_ex(input_path, output_path, opts, NULL, err_buf, err_buf_size);
 }
 
 void

@@ -98,6 +98,7 @@ typedef struct {
 	size_t size;
 	size_t alloc_size;
 	bool is_mmap;
+	MetaStats stats;
 } MutatedPayload;
 
 void	print_graph_cfg(ZydisFormatter* formatter, BasicBlock* bb, char* label);
@@ -105,10 +106,10 @@ void	print_graph_registers(BasicBlock* bb);
 MutatedPayload	analyze_payload(uint8_t* data, size_t length);
 MutatedPayload	analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
                                     const ZyanU64* entry_offsets, size_t entry_count,
-                                    const MetaOptions* opts);
+                                    const MetaOptions* opts, bool analyze_only);
 
 void	mutate_registers(BasicBlock *bb);
-void	mutate_all(BlockVector *blocks, BasicBlock *entry, const MetaOptions *opts);
+void	mutate_all(BlockVector *blocks, BasicBlock *entry, const MetaOptions *opts, MetaStats *stats);
 
 uint32_t		get_reg_mask_bit(ZydisRegister reg);
 ZydisRegister	get_reg_from_mask_bit(uint32_t bit_index);

@@ -14,6 +14,8 @@ print_usage(const char *prog)
 	fprintf(stderr, "Options:\n");
 	fprintf(stderr, "  -q, --quiet       Disable verbose CFG/liveness/mutation output\n");
 	fprintf(stderr, "  --seed <N>        Set RNG seed (default: current time)\n");
+	fprintf(stderr, "  --rate <0-100>    Mutation intensity percentage (default: 100)\n");
+	fprintf(stderr, "  --stats           Print mutation statistics summary\n");
 	fprintf(stderr, "  --no-rename       Disable register renaming pass\n");
 	fprintf(stderr, "  --no-sub          Disable instruction substitution pass\n");
 	fprintf(stderr, "  --no-reord        Disable instruction reordering pass\n");
@@ -21,11 +23,26 @@ print_usage(const char *prog)
 	fprintf(stderr, "  -h, --help        Show this help message\n");
 }
 
+static void
+print_stats(const MetaStats *s)
+{
+	printf("\n--- Mutation Stats ---\n");
+	printf("  Functions : %zu total | %zu mutated | %zu reverted\n",
+	       s->functions_total, s->functions_mutated, s->functions_reverted);
+	printf("  Blocks    : %zu\n", s->blocks_total);
+	printf("  Renames   : %zu\n", s->regs_renamed);
+	printf("  Substs    : %zu\n", s->instrs_substituted);
+	printf("  Reorders  : %zu\n", s->instrs_reordered);
+	printf("  Junk      : %zu\n", s->junk_inserted);
+	printf("  Code size : %zu -> %zu bytes\n", s->original_code_size, s->mutated_code_size);
+}
+
 int
 main(int argc, char **argv)
 {
 	MetaOptions opts = meta_default_options();
 	opts.verbose = true;
+	bool show_stats = false;
 
 	const char *input_path = NULL;
 	const char *output_path = NULL;
@@ -36,6 +53,13 @@ main(int argc, char **argv)
 			opts.verbose = false;
 		else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc)
 			opts.seed = (uint32_t)strtoul(argv[++i], NULL, 10);
+		else if (strcmp(argv[i], "--rate") == 0 && i + 1 < argc)
+		{
+			unsigned long r = strtoul(argv[++i], NULL, 10);
+			opts.mutation_rate = (uint8_t)(r > 100 ? 100 : r);
+		}
+		else if (strcmp(argv[i], "--stats") == 0)
+			show_stats = true;
 		else if (strcmp(argv[i], "--no-rename") == 0)
 			opts.enable_renaming = false;
 		else if (strcmp(argv[i], "--no-sub") == 0)
@@ -66,12 +90,17 @@ main(int argc, char **argv)
 		return 1;
 	}
 
+	MetaStats stats = {0};
 	char err[256] = {0};
-	MetaStatus st = meta_mutate_file(input_path, output_path, &opts, err, sizeof(err));
+	MetaStatus st = meta_mutate_file_ex(input_path, output_path, &opts, &stats, err, sizeof(err));
 	if (st != META_OK)
 	{
 		fprintf(stderr, "[-] Error (%s): %s\n", meta_status_string(st), err);
 		return 1;
 	}
+
+	if (show_stats)
+		print_stats(&stats);
+
 	return 0;
 }

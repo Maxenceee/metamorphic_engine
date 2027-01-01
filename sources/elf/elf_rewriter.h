@@ -57,6 +57,6 @@ typedef struct {
 
 int rewrite_elf64_binary(const char *input_path, const char *output_path, bool verbose);
 MetaStatus rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opts,
-                                char *err_buf, size_t err_buf_size);
+                                MetaStats *stats_out, char *err_buf, size_t err_buf_size);
 
 #endif /* ELF_REWRITER_H */

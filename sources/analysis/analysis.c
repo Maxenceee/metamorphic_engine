@@ -732,11 +732,12 @@ alloc_near_executable(uint8_t *anchor, size_t alloc_size)
 
 static MutatedPayload
 emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_base,
-                      const ZyanU64 *entry_offsets, size_t entry_count, bool verbose)
+                      const ZyanU64 *entry_offsets, size_t entry_count,
+                      bool verbose, MetaStats *stats)
 {
 	uint8_t *out_buf = malloc(orig_length);
 	if (!out_buf)
-		return (MutatedPayload){NULL, 0, 0, false};
+		return (MutatedPayload){NULL, 0, 0, false, {0}};
 	memcpy(out_buf, orig_data, orig_length);
 
 	/* Build sorted function slot boundaries [slots[f], slots[f+1]) */
@@ -915,11 +916,19 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 			break;
 	}
 
+	size_t reverted_count = 0;
+	for (size_t f = 0; f < num_funcs; f++)
+		if (reverted[f]) reverted_count++;
+	if (stats)
+	{
+		stats->functions_total = num_funcs;
+		stats->functions_reverted = reverted_count;
+		stats->functions_mutated = num_funcs - reverted_count;
+		stats->original_code_size = orig_length;
+		stats->mutated_code_size = orig_length;
+	}
 	if (verbose)
 	{
-		size_t reverted_count = 0;
-		for (size_t f = 0; f < num_funcs; f++)
-			if (reverted[f]) reverted_count++;
 		printf("[+] In-place encoding: %zu/%zu function slots mutated (%zu reverted for size)\n",
 		       num_funcs - reverted_count, num_funcs, reverted_count);
 	}
@@ -927,11 +936,11 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 	free(addr_map);
 	free(reverted);
 	free(slots);
-	return (MutatedPayload){out_buf, orig_length, orig_length, false};
+	return (MutatedPayload){out_buf, orig_length, orig_length, false, stats ? *stats : (MetaStats){0}};
 }
 
 static MutatedPayload
-emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose)
+emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose, MetaStats *stats)
 {
 	if (verbose)
 		printf("\n----------- Re-encoding & Relocating Mutated Code -----------\n");
@@ -945,7 +954,7 @@ emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose)
 	if (!out_buf)
 	{
 		perror("[-] mmap failed for mutated payload");
-		return (MutatedPayload){orig_data, orig_length, 0, false};
+		return (MutatedPayload){orig_data, orig_length, 0, false, {0}};
 	}
 
 	AddrMapping *addr_map = calloc(max_instrs + cache.size + 1, sizeof(AddrMapping));
@@ -1004,7 +1013,7 @@ emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose)
 				{
 					fprintf(stderr, "[-] Output buffer overflow during relocation\n");
 					free(addr_map);
-					return (MutatedPayload){orig_data, orig_length, 0, false};
+					return (MutatedPayload){orig_data, orig_length, 0, false, {0}};
 				}
 				memcpy(out_buf + cursor, enc_tmp, enc_len);
 				cursor += enc_len;
@@ -1023,23 +1032,36 @@ emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose)
 	{
 		perror("[-] mprotect(PROT_READ|PROT_EXEC) failed");
 		munmap(out_buf, aligned_size);
-		return (MutatedPayload){orig_data, orig_length, 0, false};
+		return (MutatedPayload){orig_data, orig_length, 0, false, {0}};
+	}
+
+	if (stats)
+	{
+		stats->functions_total = 1;
+		stats->functions_mutated = 1;
+		stats->functions_reverted = 0;
+		stats->original_code_size = orig_length;
+		stats->mutated_code_size = total_written;
 	}
 
 	if (verbose)
 		printf("[+] Relocated & encoded %zu bytes (original: %zu bytes) at %p\n",
 		       total_written, orig_length, (void*)out_buf);
 
-	return (MutatedPayload){out_buf, total_written, aligned_size, true};
+	return (MutatedPayload){out_buf, total_written, aligned_size, true, stats ? *stats : (MetaStats){0}};
 }
 
 MutatedPayload
 analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
                     const ZyanU64* entry_offsets, size_t entry_count,
-                    const MetaOptions* opts)
+                    const MetaOptions* opts, bool analyze_only)
 {
 	bool verbose = !opts || opts->verbose;
 	bool fit_in_place = opts && opts->fit_in_place;
+	MetaStats stats;
+	memset(&stats, 0, sizeof(stats));
+	stats.original_code_size = length;
+	stats.functions_total = entry_count;
 
 	clear_cache();
 	if (verbose)
@@ -1055,6 +1077,7 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 		compute_block_registers(vector_get(all_blocks, i));
 
 	analyze_liveness(all_blocks);
+	stats.blocks_total = vector_size(all_blocks);
 
 	if (verbose)
 		printf("Control-flow analysis completed. Total blocks: %zu\n", vector_size(all_blocks));
@@ -1069,11 +1092,21 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 
 		printf("\n----------- Register Usage Analysis -----------\n");
 		print_graph_registers(entry_bb);
-
-		printf("\n----------- Starting Mutation -----------\n");
 	}
 
-	mutate_all(&cache, entry_bb, opts);
+	MutatedPayload result = {0};
+	if (analyze_only)
+	{
+		result.stats = stats;
+		vector_delete(all_blocks);
+		clear_cache();
+		return result;
+	}
+
+	if (verbose)
+		printf("\n----------- Starting Mutation -----------\n");
+
+	mutate_all(&cache, entry_bb, opts, &stats);
 
 	if (verbose)
 	{
@@ -1081,9 +1114,9 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 		print_graph_cfg(&formatter, entry_bb, "ENTRY");
 	}
 
-	MutatedPayload result = fit_in_place
-		? emit_mutated_in_place(data, length, runtime_base, entry_offsets, entry_count, verbose)
-		: emit_mutated_payload(data, length, verbose);
+	result = fit_in_place
+		? emit_mutated_in_place(data, length, runtime_base, entry_offsets, entry_count, verbose, &stats)
+		: emit_mutated_payload(data, length, verbose, &stats);
 
 	vector_delete(all_blocks);
 	clear_cache();
@@ -1097,5 +1130,5 @@ analyze_payload(uint8_t* data, size_t length)
 	MetaOptions opts = meta_default_options();
 	opts.verbose = true;
 	opts.fit_in_place = false;
-	return analyze_code_buffer(data, length, (ZyanU64)data, &zero, 1, &opts);
+	return analyze_code_buffer(data, length, (ZyanU64)data, &zero, 1, &opts, false);
 }
