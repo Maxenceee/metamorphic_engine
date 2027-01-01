@@ -9,7 +9,9 @@ Supporte les binaires **ELF64 (`x86_64`)** (Linux), **Mach-O 64 (`x86_64`)** (ma
 1. **Register Renaming** : renommage intra-bloc et inter-blocs (def-use web) des registres caller-saved avec respect de l'ABI System V AMD64 et des opérandes implicites.
 2. **Instruction Substitution** : remplacements sémantiquement équivalents (`xor` ↔ `sub`, `inc` ↔ `add 1`, `test` ↔ `or`) conditionnés à la liveness de `RFLAGS`.
 3. **Instruction Reordering** : permutation d'instructions adjacentes indépendantes (RAW/WAR/WAW, `RFLAGS`, mémoire).
-4. **Dead Code Insertion** : insertion d'opérations neutres sur des registres morts (mode buffer/relocalisé).
+4. **Dead Code Insertion** : insertion d'opérations neutres sur des registres morts (actif uniquement sur buffer de code brut avec `fit_in_place = false` ; désactivé sur ELF64/Mach-O 64 réécrits *in-place* pour préserver la taille du binaire).
+
+> **Note sur la taille des binaires** : sur ELF64 et Mach-O 64, la réécriture s'effectue *in-place* (`fit_in_place = true`) : la taille du fichier de sortie reste identique à celle de l'entrée et chaque fonction reste dans son créneau d'origine (les fonctions qui dépassent sont annulées). Sur un buffer de code brut (`meta_mutate_code`), le code est ré-encodé et relocalisé dans un nouveau buffer `mmap` et peut grandir librement.
 
 ## Build
 
