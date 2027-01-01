@@ -38,7 +38,7 @@ Options :
 
 ## Utilisation en bibliothèque (`includes/metamorph.h`)
 
-Lier avec `libmetamorph.a` et `zydis/build/libZydis.a` (`-I includes`).
+Lier avec `libmetamorph.a` et `zydis/build/libZydis.a` (`-I includes`). Voir la [documentation complète de l'API](documentation.md).
 
 ```c
 #include "metamorph.h"
