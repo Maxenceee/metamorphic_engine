@@ -85,10 +85,15 @@ endef
 define archive_lib
 	@printf "\r\033[K\n   $(BOLD)$(CYAN)Archiving $(LIB_NAME)...$(RESET)\n"
 	@$(RM) $(LIB_NAME)
-	@if [ "$(UNAME_S)" = "Darwin" ]; then \
-		libtool -static -o $(LIB_NAME) $(LIB_OBJS) $(ZYDIS_LIB); \
+	@ZYCORE_LIB=""; \
+	if [ -f "$(ZYDIS_BUILD_DIR)/zycore/libZycore.a" ]; then \
+		ZYCORE_LIB="$(ZYDIS_BUILD_DIR)/zycore/libZycore.a"; \
+	fi; \
+	if [ "$(UNAME_S)" = "Darwin" ]; then \
+		libtool -static -o $(LIB_NAME) $(LIB_OBJS) $(ZYDIS_LIB) $$ZYCORE_LIB; \
 	else \
 		{ printf "CREATE $(LIB_NAME)\nADDLIB $(ZYDIS_LIB)\n"; \
+		  if [ -n "$$ZYCORE_LIB" ]; then printf "ADDLIB %s\n" "$$ZYCORE_LIB"; fi; \
 		  for obj in $(LIB_OBJS); do printf "ADDMOD %s\n" "$$obj"; done; \
 		  printf "SAVE\nEND\n"; } | $(AR) -M; \
 	fi

@@ -56,14 +56,14 @@ vector_delete(Vector *vec)
 	free(vec);
 }
 
-inline void*
+void*
 vector_get(Vector *vec, size_t index)
 {
 	if (index >= vec->size) return NULL;
 	return vec->data[index];
 }
 
-inline size_t
+size_t
 vector_size(Vector *vec)
 {
 	return vec->size;

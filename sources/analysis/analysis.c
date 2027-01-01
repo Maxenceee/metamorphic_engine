@@ -1,5 +1,8 @@
 #include <unistd.h>
 #include <sys/mman.h>
+#ifndef MAP_ANON
+#define MAP_ANON MAP_ANONYMOUS
+#endif
 #include <Zydis/Utils.h>
 #include "analysis.h"
 #include "vector/vector.h"
