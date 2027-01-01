@@ -43,7 +43,10 @@ print_block_registers(BasicBlock* bb)
 
 	printf("  \033[1;32mLIVE-OUT\033[0m (Vifs après) : ");
 	print_register_mask(bb->live_out);
-	printf("\n------------------------------------------\n");
+	printf("\n");
+	printf("  \033[1mFLAGS\033[0m    (RFLAGS)       : R=%d W=%d | IN=%d OUT=%d\n",
+		bb->flags_read, bb->flags_write, bb->flags_live_in, bb->flags_live_out);
+	printf("------------------------------------------\n");
 }
 
 int
@@ -367,18 +370,24 @@ print_graph_cfg(ZydisFormatter* formatter, BasicBlock* bb, char* label)
 }
 
 void
-__print_graph_registers(BasicBlock* bb, BasicBlock* prev)
+__print_graph_registers(Vector* visited, BasicBlock* bb)
 {
 	if (!bb) return;
 
+	if (vector_find(visited, cmp_basic_block, bb) != NULL)
+		return;
+	vector_push_back(visited, bb);
+
 	print_block_registers(bb);
 
-	if (bb->target && (!prev || prev && !prev->is_target_loop_back)) __print_graph_registers(bb->target, bb);
-	if (bb->fallthrough && (!prev || prev && !prev->is_fallthrough_loop_back)) __print_graph_registers(bb->fallthrough, bb);
+	if (bb->target) __print_graph_registers(visited, bb->target);
+	if (bb->fallthrough) __print_graph_registers(visited, bb->fallthrough);
 }
 
 void
 print_graph_registers(BasicBlock* bb)
 {
-	__print_graph_registers(bb, NULL);
+	Vector* visited = vector_new(sizeof(BasicBlock*), 16);
+	__print_graph_registers(visited, bb);
+	vector_delete(visited);
 }

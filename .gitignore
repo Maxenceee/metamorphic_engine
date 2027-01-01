@@ -1,3 +1,5 @@
 .objs/
 .vscode/
 metamorph
+libmetamorph.a
+.DS_Store

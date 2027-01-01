@@ -69,7 +69,7 @@ _payload:
     mov rdi, r12
     call _free
 
-    xor eax, eax
+    mov rax, r13
     add rsp, 16
     pop r13
     pop r12

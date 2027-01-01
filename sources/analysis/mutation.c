@@ -1,205 +1,288 @@
 #include "analysis.h"
 #include <stdlib.h>
-#include <math.h>
 
-inline uint32_t
+uint32_t
 get_reg_mask_bit(ZydisRegister reg)
 {
 	if (reg == ZYDIS_REGISTER_NONE) return 0;
 
 	ZydisRegister root = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, reg);
-
 	if (root >= ZYDIS_REG_START && root <= ZYDIS_REG_END)
 	{
-		return (1 << (root - ZYDIS_REG_START));
+		return (1u << (root - ZYDIS_REG_START));
 	}
-
 	return 0;
 }
 
-inline ZydisRegister
+ZydisRegister
 get_reg_from_mask_bit(uint32_t bit_index)
 {
-	if (bit_index >= MAX_COMMON_REGISTERS) 
-	{
+	if (bit_index >= MAX_COMMON_REGISTERS)
 		return ZYDIS_REGISTER_NONE;
-	}
-
 	return (ZydisRegister)(ZYDIS_REG_START + bit_index);
 }
 
-bool is_callee_saved(int reg_idx)
+bool
+is_callee_saved(int reg_idx)
 {
-    ZydisRegister reg = get_reg_from_mask_bit(reg_idx);
-
-    return (reg == ZYDIS_REGISTER_R12 || 
-            reg == ZYDIS_REGISTER_R13 || 
-            reg == ZYDIS_REGISTER_R14 || 
-            reg == ZYDIS_REGISTER_R15 || 
-            reg == ZYDIS_REGISTER_RBX || 
-            reg == ZYDIS_REGISTER_RBP);
-}
-
-static inline int
-get_new_random_reg(void)
-{
-	return REGISTER_FIRST_GENERAL_PURPOSE + rand() % (REGISTER_COUNT - REGISTER_FIRST_GENERAL_PURPOSE);
+	ZydisRegister reg = get_reg_from_mask_bit(reg_idx);
+	return (reg == ZYDIS_REGISTER_R12 ||
+	        reg == ZYDIS_REGISTER_R13 ||
+	        reg == ZYDIS_REGISTER_R14 ||
+	        reg == ZYDIS_REGISTER_R15 ||
+	        reg == ZYDIS_REGISTER_RBX ||
+	        reg == ZYDIS_REGISTER_RBP);
 }
 
 static bool
-check_global_collision_dfs(BasicBlock *bb, uint32_t target_reg_bit, BasicBlock **visited, int *visited_count)
+is_fixed_stack_reg(int reg_idx)
 {
-    if (!bb) return true;
-
-    for (int i = 0; i < *visited_count; i++) 
-    {
-        if (visited[i] == bb) return true;
-    }
-    visited[(*visited_count)++] = bb;
-
-    // Si le registre cible est vivant (In/Out) ou modifié/lu dans ce bloc, il y a collision.
-    uint32_t collision_mask = bb->live_in | bb->live_out | bb->regs_read | bb->regs_write;
-    if (collision_mask & target_reg_bit)
-    {
-        return false;
-    }
-
-    if (bb->target && !check_global_collision_dfs(bb->target, target_reg_bit, visited, visited_count))
-        return false;
-    if (bb->fallthrough && !check_global_collision_dfs(bb->fallthrough, target_reg_bit, visited, visited_count))
-        return false;
-
-    return true;
+	ZydisRegister reg = get_reg_from_mask_bit(reg_idx);
+	return (reg == ZYDIS_REGISTER_RSP || reg == ZYDIS_REGISTER_RBP);
 }
 
-static void
-propagate_rename_dfs(BasicBlock *bb, ZydisRegister old_reg, ZydisRegister new_reg, uint32_t reg_bit, BasicBlock **visited, int *visited_count)
+/*
+ * Returns bitmask of registers that appear as HIDDEN/IMPLICIT operands
+ * (e.g., RAX/RDX in DIV/MUL, RCX in variable shifts, RSP in PUSH/POP).
+ * These cannot be renamed without breaking instruction semantics.
+ */
+static uint32_t
+get_hidden_regs_mask(const BasicBlock *bb)
 {
-    if (!bb) return;
-
-    for (int i = 0; i < *visited_count; i++) 
-    {
-        if (visited[i] == bb) return;
-    }
-    visited[(*visited_count)++] = bb;
-
-    if ((bb->live_in & reg_bit) || (bb->live_out & reg_bit))
-    {
-        if (bb->rename_map[old_reg] == ZYDIS_REGISTER_NONE)
-        {
-            bb->rename_map[old_reg] = new_reg;
-        }
-    }
-
-    if (bb->target)
-        propagate_rename_dfs(bb->target, old_reg, new_reg, reg_bit, visited, visited_count);
-    if (bb->fallthrough)
-        propagate_rename_dfs(bb->fallthrough, old_reg, new_reg, reg_bit, visited, visited_count);
-}
-
-void
-apply_global_rename(BasicBlock *bb, ZydisRegister old_reg, ZydisRegister new_reg)
-{
-    uint32_t reg_bit = get_reg_mask_bit(old_reg);
-
-    BasicBlock *visited[1024];
-    int visited_count = 0;
-
-    propagate_rename_dfs(bb, old_reg, new_reg, reg_bit, visited, &visited_count);
-}
-
-int
-find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask, bool block_has_call)
-{
-	int attempts = 0;
-	int new_idx = -1;
-
-	if (old_reg_idx < REGISTER_FIRST_GENERAL_PURPOSE)
+	uint32_t hidden = 0;
+	for (size_t i = 0; i < bb->meta_count; i++)
 	{
-		return -1; 
+		const MetaInstruction *m = &bb->meta[i];
+		if (m->instr.mnemonic == ZYDIS_MNEMONIC_RET)
+			hidden |= get_reg_mask_bit(ZYDIS_REGISTER_RAX);
+		bool is_stack_op = (m->instr.mnemonic == ZYDIS_MNEMONIC_PUSH ||
+		                    m->instr.mnemonic == ZYDIS_MNEMONIC_POP);
+		for (int o = 0; o < m->instr.operand_count; o++)
+		{
+			if (m->operands[o].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+			    (is_stack_op || m->operands[o].visibility == ZYDIS_OPERAND_VISIBILITY_HIDDEN))
+			{
+				hidden |= get_reg_mask_bit(m->operands[o].reg.value);
+			}
+		}
 	}
+	return hidden;
+}
 
-	while (attempts < 64)
+static bool
+block_has_high8(const BasicBlock *bb)
+{
+	for (size_t i = 0; i < bb->meta_count; i++)
 	{
-		new_idx = get_new_random_reg();
+		if (bb->meta[i].uses_high8_reg)
+			return true;
+	}
+	return false;
+}
 
-		if (new_idx == old_reg_idx)
+static int
+get_new_random_reg(void)
+{
+	return rand() % REGISTER_COUNT;
+}
+
+/*
+ * Collects the entire def-use web of `old_reg_bit` starting from `start_bb`
+ * (traversing forward to successors where old_reg is live-in, and backward to
+ * predecessors where old_reg is live-out so join-points stay consistent).
+ */
+static bool
+collect_def_use_web(BlockVector *all_blocks, BasicBlock *start_bb, uint32_t old_reg_bit,
+                    BasicBlock **web, int *web_count)
+{
+	*web_count = 0;
+	web[(*web_count)++] = start_bb;
+
+	for (int idx = 0; idx < *web_count; idx++)
+	{
+		BasicBlock *cur = web[idx];
+		bool ends_with_call = (cur->meta_count > 0 && cur->meta[cur->meta_count - 1].is_call);
+
+		/* Forward edges where old_reg flows out (do not cross function boundaries) */
+		if (cur->live_out & old_reg_bit)
 		{
-			attempts++;
-			continue;
+			BasicBlock *t = (ends_with_call || (cur->target && cur->target->is_func_entry)) ? NULL : cur->target;
+			BasicBlock *succs[2] = { t, cur->fallthrough };
+			for (int s = 0; s < 2; s++)
+			{
+				BasicBlock *succ = succs[s];
+				if (succ && (succ->live_in & old_reg_bit))
+				{
+					bool seen = false;
+					for (int k = 0; k < *web_count; k++)
+						if (web[k] == succ) { seen = true; break; }
+					if (!seen)
+					{
+						if (*web_count >= 1024) return false;
+						web[(*web_count)++] = succ;
+					}
+				}
+			}
 		}
 
-		if (is_callee_saved(old_reg_idx) != is_callee_saved(new_idx))
+		/* Backward edges if old_reg flows into cur (do not cross function boundaries) */
+		if ((cur->live_in & old_reg_bit) && cur != start_bb && !cur->is_func_entry)
 		{
-			attempts++;
-			continue;
+			for (size_t b = 0; b < all_blocks->size; b++)
+			{
+				BasicBlock *pred = all_blocks->items[b];
+				bool pred_calls = (pred->meta_count > 0 && pred->meta[pred->meta_count - 1].is_call);
+				bool reaches = ((!pred_calls && pred->target == cur) || pred->fallthrough == cur);
+				if (reaches && (pred->live_out & old_reg_bit))
+				{
+					bool seen = false;
+					for (int k = 0; k < *web_count; k++)
+						if (web[k] == pred) { seen = true; break; }
+					if (!seen)
+					{
+						if (*web_count >= 1024) return false;
+						web[(*web_count)++] = pred;
+					}
+				}
+			}
 		}
+	}
+	return true;
+}
 
-		uint32_t mask = (1 << new_idx);
-		// Vérification de collision : 
-		// Pas dans (LiveIn OR LiveOut OR Read OR Write) ET pas déjà utilisé par une autre mutation
-		if (!((bb->live_in | bb->live_out | bb->regs_read | bb->regs_write | *used_mask) & mask))
-        {
-            BasicBlock *check_visited[1024];
-            int check_count = 0;
-            if (check_global_collision_dfs(bb, mask, check_visited, &check_count))
-            {
-                return new_idx;
-            }
-        }
-		attempts++;
+static bool
+check_web_collision(BasicBlock **web, int web_count, uint32_t old_reg_bit, uint32_t target_reg_bit,
+                    ZydisRegister old_reg, ZydisRegister new_reg)
+{
+	for (int i = 0; i < web_count; i++)
+	{
+		BasicBlock *bb = web[i];
+		if (bb->is_func_entry && (bb->live_in & old_reg_bit))
+			return false;
+		for (size_t k = 0; k < bb->meta_count; k++)
+		{
+			if (bb->meta[k].is_call)
+				return false;
+		}
+		uint32_t hidden = get_hidden_regs_mask(bb);
+		if (hidden & old_reg_bit)
+			return false;
+		if (bb->rename_map[old_reg] != ZYDIS_REGISTER_NONE)
+			return false;
+		for (int r = 0; r < ZYDIS_REGISTER_MAX_VALUE; r++)
+		{
+			if (bb->rename_map[r] == new_reg)
+				return false;
+		}
+		uint32_t collision_mask = bb->live_in | bb->live_out | bb->regs_read | bb->regs_write | hidden;
+		if (collision_mask & target_reg_bit)
+			return false;
+	}
+	return true;
+}
+
+static int
+find_suitable_replacement(BasicBlock *bb, int old_reg_idx, uint32_t *used_mask, bool block_has_call,
+                          bool is_global, BasicBlock **web, int web_count)
+{
+	if (is_fixed_stack_reg(old_reg_idx) || is_callee_saved(old_reg_idx))
+		return -1;
+
+	ZydisRegister old_reg = get_reg_from_mask_bit(old_reg_idx);
+	bool callee = is_callee_saved(old_reg_idx);
+	bool high8 = block_has_high8(bb);
+	uint32_t hidden = get_hidden_regs_mask(bb);
+
+	for (int attempts = 0; attempts < 64; attempts++)
+	{
+		int new_idx = get_new_random_reg();
+		if (new_idx == old_reg_idx || is_fixed_stack_reg(new_idx))
+			continue;
+
+		/* Must preserve callee-saved vs caller-saved contract */
+		if (callee != is_callee_saved(new_idx))
+			continue;
+
+		/* If block has CALL, never rename a register to a caller-saved one unless it's dead across CALL */
+		if (block_has_call && !callee)
+			continue;
+
+		/* AH/BH/CH/DH are incompatible with REX-encoded registers (R8-R15, SPL-DIL) */
+		if (high8 && new_idx >= 4)
+			continue;
+
+		uint32_t mask = (1u << new_idx);
+		if ((bb->live_in | bb->live_out | bb->regs_read | bb->regs_write | hidden | *used_mask) & mask)
+			continue;
+
+		if (is_global)
+		{
+			ZydisRegister new_reg = get_reg_from_mask_bit(new_idx);
+			if (!check_web_collision(web, web_count, (1u << old_reg_idx), mask, old_reg, new_reg))
+				continue;
+		}
+		return new_idx;
 	}
 	return -1;
 }
 
-void
-global_register_swap_search(BasicBlock *bb)
+static void
+global_register_swap_search(BlockVector *all_blocks, BasicBlock *bb)
 {
-	printf("Searching for globally replaceable registers...\n");
-
 	uint32_t block_replacement_mask = 0;
+	for (int r = 0; r < ZYDIS_REGISTER_MAX_VALUE; r++)
+	{
+		if (bb->rename_map[r] != ZYDIS_REGISTER_NONE)
+			block_replacement_mask |= get_reg_mask_bit(bb->rename_map[r]);
+	}
+	uint32_t hidden = get_hidden_regs_mask(bb);
+	bool block_has_call = false;
+
+	for (size_t inst_idx = 0; inst_idx < bb->meta_count; inst_idx++)
+	{
+		if (bb->meta[inst_idx].is_call)
+		{
+			block_has_call = true;
+			break;
+		}
+	}
 
 	for (int i = REGISTER_FIRST_GENERAL_PURPOSE; i < REGISTER_COUNT; i++)
 	{
-		uint32_t mask = (1 << i);
+		if (is_fixed_stack_reg(i)) continue;
+
+		uint32_t mask = (1u << i);
+		if (hidden & mask) continue;
+
+		ZydisRegister old_reg = get_reg_from_mask_bit(i);
+		if (bb->rename_map[old_reg] != ZYDIS_REGISTER_NONE)
+		{
+			block_replacement_mask |= get_reg_mask_bit(bb->rename_map[old_reg]);
+			continue;
+		}
+
 		bool in = (bb->live_in & mask) != 0;
 		bool out = (bb->live_out & mask) != 0;
 		bool write = (bb->regs_write & mask) != 0;
 
-		ZydisRegister old_reg = get_reg_from_mask_bit(i);
-
-		if (bb->rename_map[old_reg] != ZYDIS_REGISTER_NONE)
-		{
-			// On marque le registre de destination comme "occupé" localement
-			// pour ne pas qu'une mutation locale saute dessus.
-			int dest_idx = get_reg_mask_bit(bb->rename_map[old_reg]);
-			block_replacement_mask |= (1 << dest_idx);
-			continue;
-		}
-
 		if (!in && write)
 		{
-			bool block_has_call = false;
-			for (size_t inst_idx = 0; inst_idx < bb->meta_count; inst_idx++) 
-			{
-				if (bb->meta[inst_idx].instr.mnemonic == ZYDIS_MNEMONIC_CALL) 
-				{
-					block_has_call = true;
-					break;
-				}
-			}
+			BasicBlock *web[1024];
+			int web_count = 0;
+			if (out && !collect_def_use_web(all_blocks, bb, mask, web, &web_count))
+				continue;
 
-			int new_reg_idx = find_suitable_replacement(bb, i, &block_replacement_mask, block_has_call);
-
+			int new_reg_idx = find_suitable_replacement(bb, i, &block_replacement_mask, block_has_call, out, web, web_count);
 			if (new_reg_idx != -1)
 			{
 				ZydisRegister new_reg = get_reg_from_mask_bit(new_reg_idx);
-				block_replacement_mask |= (1 << new_reg_idx);
+				block_replacement_mask |= (1u << new_reg_idx);
 
 				if (out)
 				{
-					printf(" [GLOBAL] %s -> %s (Propagating...)\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx]);
-					apply_global_rename(bb, old_reg, new_reg);
+					printf(" [GLOBAL] %s -> %s (Web: %d blocks)\n", REGISTER_NAMES[i], REGISTER_NAMES[new_reg_idx], web_count);
+					for (int w = 0; w < web_count; w++)
+						web[w]->rename_map[old_reg] = new_reg;
 				}
 				else
 				{
@@ -207,38 +290,294 @@ global_register_swap_search(BasicBlock *bb)
 					bb->rename_map[old_reg] = new_reg;
 				}
 			}
-			else
-			{
-				printf(" [!] Failed to find replacement for %s\n", REGISTER_NAMES[i]);
-			}
-		}
-		else if (in && !write && out)
-		{
-			printf(" - %s is PROPAGATED\n", REGISTER_NAMES[i]);
-		}
-		else if (in && write)
-		{
-			printf(" - %s is KILLED/REDEFINED\n", REGISTER_NAMES[i]);
 		}
 	}
 }
 
-void
-depth_reg_finder(BasicBlock *bb)
+/*
+ * Pass 2: Instruction Substitution
+ * Replaces eligible instructions with semantically equivalent ones
+ * while respecting RFLAGS liveness.
+ */
+static void
+substitute_instructions(BasicBlock *bb)
 {
-	printf("\n----------- Analyzing Basic Block at 0x%" PRIx64 " with %zu instructions -----------\n", bb->original_addr, bb->meta_count);
+	/* Compute backward RFLAGS liveness per instruction */
+	bool flags_live = bb->flags_live_out;
+	bool *flags_live_after = calloc(bb->meta_count + 1, sizeof(bool));
+	for (size_t idx = bb->meta_count; idx > 0; idx--)
+	{
+		size_t i = idx - 1;
+		flags_live_after[i] = flags_live;
+		if (bb->meta[i].writes_flags)
+			flags_live = false;
+		if (bb->meta[i].reads_flags)
+			flags_live = true;
+	}
 
-	global_register_swap_search(bb);
+	for (size_t i = 0; i < bb->meta_count; i++)
+	{
+		MetaInstruction *m = &bb->meta[i];
+		if (m->has_custom_request || m->is_call || m->has_branch_target)
+			continue;
 
-	if (bb->target && bb->is_target_loop_back == false)
-		depth_reg_finder(bb->target);
-	if (bb->fallthrough && bb->is_fallthrough_loop_back == false)
-		depth_reg_finder(bb->fallthrough);
+		ZydisMnemonic mn = m->instr.mnemonic;
+
+		/* 1. xor reg, reg <-> sub reg, reg (when flags are dead) */
+		if (mn == ZYDIS_MNEMONIC_XOR && !flags_live_after[i] &&
+		    m->instr.operand_count_visible == 2 &&
+		    m->operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+		    m->operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+		    m->operands[0].reg.value == m->operands[1].reg.value)
+		{
+			ZydisEncoderRequest req;
+			if (ZYAN_SUCCESS(ZydisEncoderDecodedInstructionToEncoderRequest(
+					&m->instr, m->operands, m->instr.operand_count_visible, &req)))
+			{
+				req.mnemonic = ZYDIS_MNEMONIC_SUB;
+				m->custom_request = req;
+				m->has_custom_request = true;
+				printf(" [SUB]    0x%" PRIx64 ": xor -> sub\n", m->original_addr);
+			}
+		}
+		/* 2. inc reg <-> add reg, 1 (when flags are dead) */
+		else if (mn == ZYDIS_MNEMONIC_INC && !flags_live_after[i] &&
+		         m->instr.operand_count_visible == 1 &&
+		         m->operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER)
+		{
+			ZydisEncoderRequest req;
+			memset(&req, 0, sizeof(req));
+			req.machine_mode = ZYDIS_MACHINE_MODE_LONG_64;
+			req.mnemonic = ZYDIS_MNEMONIC_ADD;
+			req.operand_count = 2;
+			req.operands[0].type = ZYDIS_OPERAND_TYPE_REGISTER;
+			req.operands[0].reg.value = m->operands[0].reg.value;
+			req.operands[1].type = ZYDIS_OPERAND_TYPE_IMMEDIATE;
+			req.operands[1].imm.s = 1;
+			m->custom_request = req;
+			m->has_custom_request = true;
+			printf(" [SUB]    0x%" PRIx64 ": inc -> add 1\n", m->original_addr);
+		}
+		/* 3. test reg, reg -> or reg, reg (identical flags: ZF, SF, PF, CF=0, OF=0) */
+		else if (mn == ZYDIS_MNEMONIC_TEST &&
+		         m->instr.operand_count_visible == 2 &&
+		         m->operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+		         m->operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+		         m->operands[0].reg.value == m->operands[1].reg.value)
+		{
+			ZydisEncoderRequest req;
+			if (ZYAN_SUCCESS(ZydisEncoderDecodedInstructionToEncoderRequest(
+					&m->instr, m->operands, m->instr.operand_count_visible, &req)))
+			{
+				req.mnemonic = ZYDIS_MNEMONIC_OR;
+				m->custom_request = req;
+				m->has_custom_request = true;
+				printf(" [SUB]    0x%" PRIx64 ": test -> or\n", m->original_addr);
+			}
+		}
+	}
+
+	free(flags_live_after);
+}
+
+static bool
+instr_touches_memory_or_stack(const MetaInstruction *m)
+{
+	if (m->instr.mnemonic == ZYDIS_MNEMONIC_PUSH ||
+	    m->instr.mnemonic == ZYDIS_MNEMONIC_POP ||
+	    m->instr.mnemonic == ZYDIS_MNEMONIC_LEAVE)
+		return true;
+
+	uint32_t sp_bp = get_reg_mask_bit(ZYDIS_REGISTER_RSP) | get_reg_mask_bit(ZYDIS_REGISTER_RBP);
+	if ((m->used_regs_mask | m->modified_regs_mask) & sp_bp)
+		return true;
+
+	for (int i = 0; i < m->instr.operand_count; i++)
+	{
+		if (m->operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY)
+			return true;
+	}
+	return false;
+}
+
+static bool
+can_swap_adjacent(const MetaInstruction *a, const MetaInstruction *b)
+{
+	if (a->is_call || b->is_call || a->has_branch_target || b->has_branch_target)
+		return false;
+	if (a->uses_non_gpr || b->uses_non_gpr)
+		return false;
+	if (a->instr.mnemonic == ZYDIS_MNEMONIC_RET || b->instr.mnemonic == ZYDIS_MNEMONIC_RET)
+		return false;
+	if (instr_touches_memory_or_stack(a) || instr_touches_memory_or_stack(b))
+		return false;
+
+	/* Data dependencies (RAW, WAR, WAW) */
+	if ((a->modified_regs_mask & b->used_regs_mask) != 0) return false;
+	if ((a->used_regs_mask & b->modified_regs_mask) != 0) return false;
+	if ((a->modified_regs_mask & b->modified_regs_mask) != 0) return false;
+
+	/* RFLAGS dependencies */
+	if (a->writes_flags && (b->reads_flags || b->writes_flags)) return false;
+	if (b->writes_flags && a->reads_flags) return false;
+
+	return true;
+}
+
+/*
+ * Pass 3: Instruction Reordering
+ * Permutes adjacent independent instructions inside a basic block.
+ */
+static void
+reorder_instructions(BasicBlock *bb)
+{
+	if (bb->meta_count < 2) return;
+
+	for (size_t i = 0; i + 1 < bb->meta_count; i++)
+	{
+		if (can_swap_adjacent(&bb->meta[i], &bb->meta[i + 1]) && (rand() % 2 == 0))
+		{
+			MetaInstruction tmp = bb->meta[i];
+			bb->meta[i] = bb->meta[i + 1];
+			bb->meta[i + 1] = tmp;
+
+			/* Preserve original_addr ordering for block entry/jump target mapping */
+			ZyanU64 addr_a = bb->meta[i + 1].original_addr;
+			ZyanU64 addr_b = bb->meta[i].original_addr;
+			bb->meta[i].original_addr = addr_a;
+			bb->meta[i + 1].original_addr = addr_b;
+
+			printf(" [REORD]  0x%" PRIx64 " <-> 0x%" PRIx64 "\n", addr_a, addr_b);
+			i++; /* Skip next to avoid double-swapping the same pair */
+		}
+	}
+}
+
+/*
+ * Pass 4: Dead Code / Junk Insertion
+ * Inserts semantically neutral instructions on dead registers when RFLAGS is dead.
+ */
+static void
+insert_dead_code(BasicBlock *bb)
+{
+	if (bb->meta_count == 0) return;
+
+	uint32_t *live_before = calloc(bb->meta_count + 1, sizeof(uint32_t));
+	bool *flags_live_before = calloc(bb->meta_count + 1, sizeof(bool));
+
+	uint32_t live = bb->live_out;
+	bool flive = bb->flags_live_out;
+	for (size_t idx = bb->meta_count; idx > 0; idx--)
+	{
+		size_t i = idx - 1;
+		live = bb->meta[i].used_regs_mask | (live & ~bb->meta[i].modified_regs_mask);
+		flive = bb->meta[i].reads_flags || (flive && !bb->meta[i].writes_flags);
+		live_before[i] = live;
+		flags_live_before[i] = flive;
+	}
+
+	uint32_t sp_bp = get_reg_mask_bit(ZYDIS_REGISTER_RSP) | get_reg_mask_bit(ZYDIS_REGISTER_RBP);
+
+	/* Insert at most 1 junk instruction per block to keep output clean */
+	for (size_t i = 0; i < bb->meta_count; i++)
+	{
+		if (bb->meta[i].has_branch_target || bb->meta[i].is_call)
+			continue;
+
+		uint32_t dead_mask = ((1u << 16) - 1) & ~live_before[i] & ~sp_bp;
+		/* Also avoid registers already renamed in this block */
+		for (int r = 0; r < 16; r++)
+		{
+			ZydisRegister reg = get_reg_from_mask_bit(r);
+			if (bb->rename_map[reg] != ZYDIS_REGISTER_NONE)
+			{
+				dead_mask &= ~(1u << r);
+				dead_mask &= ~get_reg_mask_bit(bb->rename_map[reg]);
+			}
+		}
+
+		if (dead_mask != 0 && !flags_live_before[i] && (rand() % 3 == 0))
+		{
+			int dead_idx = -1;
+			for (int r = 0; r < 16; r++)
+			{
+				if (dead_mask & (1u << r))
+				{
+					dead_idx = r;
+					break;
+				}
+			}
+			if (dead_idx != -1)
+			{
+				ZydisRegister dead_reg = get_reg_from_mask_bit(dead_idx);
+				MetaInstruction junk;
+				memset(&junk, 0, sizeof(junk));
+				junk.original_addr = bb->meta[i].original_addr;
+				junk.has_custom_request = true;
+				junk.custom_request.machine_mode = ZYDIS_MACHINE_MODE_LONG_64;
+				junk.custom_request.mnemonic = ZYDIS_MNEMONIC_ADD;
+				junk.custom_request.operand_count = 2;
+				junk.custom_request.operands[0].type = ZYDIS_OPERAND_TYPE_REGISTER;
+				junk.custom_request.operands[0].reg.value = dead_reg;
+				junk.custom_request.operands[1].type = ZYDIS_OPERAND_TYPE_IMMEDIATE;
+				junk.custom_request.operands[1].imm.s = 0;
+
+				ZyanUSize len = 15;
+				if (ZYAN_SUCCESS(ZydisEncoderEncodeInstruction(&junk.custom_request, junk.raw_bytes, &len)))
+				{
+					junk.length = (uint8_t)len;
+					ZydisDecoder dec;
+					ZydisDecoderInit(&dec, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
+					ZydisDecoderDecodeFull(&dec, junk.raw_bytes, junk.length, &junk.instr, junk.operands);
+
+					bb->meta = realloc(bb->meta, sizeof(MetaInstruction) * (bb->meta_count + 1));
+					memmove(&bb->meta[i + 1], &bb->meta[i], sizeof(MetaInstruction) * (bb->meta_count - i));
+					bb->meta[i] = junk;
+					bb->meta_count++;
+					printf(" [JUNK]   0x%" PRIx64 ": inserted add %s, 0\n",
+					       junk.original_addr, REGISTER_NAMES[dead_idx]);
+				}
+				break;
+			}
+		}
+	}
+
+	free(live_before);
+	free(flags_live_before);
 }
 
 void
 mutate_registers(BasicBlock *bb)
 {
-	depth_reg_finder(bb);
-	printf("\nRegister mutation analysis completed.\n");
+	if (!bb) return;
+	BlockVector single = { &bb, 1, 1 };
+	global_register_swap_search(&single, bb);
+}
+
+void
+mutate_all(BlockVector *blocks, BasicBlock *entry, const MetaOptions *opts)
+{
+	(void)entry;
+	bool do_rename = !opts || opts->enable_renaming;
+	bool do_sub    = !opts || opts->enable_substitution;
+	bool do_reord  = !opts || opts->enable_reordering;
+	bool do_junk   = opts && opts->enable_dead_code && !opts->fit_in_place;
+	bool verbose   = !opts || opts->verbose;
+
+	for (size_t i = 0; i < blocks->size; i++)
+	{
+		BasicBlock *bb = blocks->items[i];
+		if (verbose)
+			printf("\n--- Mutating Block 0x%" PRIx64 " (%zu instrs) ---\n", bb->original_addr, bb->meta_count);
+		if (do_rename)
+			global_register_swap_search(blocks, bb);
+		if (do_sub)
+			substitute_instructions(bb);
+		if (do_reord)
+			reorder_instructions(bb);
+		if (do_junk)
+			insert_dead_code(bb);
+	}
+	if (verbose)
+		printf("\nAll mutation passes completed.\n");
 }

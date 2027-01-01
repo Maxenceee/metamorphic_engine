@@ -7,10 +7,8 @@
 #include <inttypes.h>
 #include <stdbool.h>
 #include <Zydis/Zydis.h>
+#include "metamorph.h"
 
-
-// If x86 PAX extensions are supported, we have more registers
-// available for mutation (R8-R31), otherwise we are limited to R8-R15.
 #ifdef WD_x86_PAX_EXTENTION_SUPPORT
 #define MAX_COMMON_REGISTERS 32
 #else
@@ -26,7 +24,7 @@ static const char* REGISTER_NAMES[] = {
 #endif /* WD_x86_PAX_EXTENTION_SUPPORT */
 };
 #define REGISTER_COUNT MAX_COMMON_REGISTERS
-#define REGISTER_FIRST_GENERAL_PURPOSE 10
+#define REGISTER_FIRST_GENERAL_PURPOSE 0
 
 #define ZYDIS_REG_START ZYDIS_REGISTER_RAX
 #ifdef WD_x86_PAX_EXTENTION_SUPPORT
@@ -35,36 +33,56 @@ static const char* REGISTER_NAMES[] = {
 #define ZYDIS_REG_END   ZYDIS_REGISTER_R15
 #endif /* WD_x86_PAX_EXTENTION_SUPPORT */
 
-typedef struct {
-    ZydisRegister source_phys; // Le registre physique à la sortie du Bloc A
-    ZydisRegister dest_phys;   // Le registre physique attendu à l'entrée du Bloc B
-    ZydisRegister logical;      // Le registre original (ex: RAX)
-} RegisterLink;
-
 typedef struct MetaInstruction {
 	ZydisDecodedInstruction instr;
 	ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
 	uint8_t raw_bytes[15];
 	uint8_t length;
 
+	ZyanU64 original_addr;
+	ZyanU64 target_abs_addr;
+	bool has_branch_target;
+	bool is_internal_branch;
+	bool has_rip_rel;
+	ZyanU64 rip_target_abs;
+
 	uint32_t used_regs_mask;
 	uint32_t modified_regs_mask;
+	bool reads_flags;
+	bool writes_flags;
+	bool uses_high8_reg;
+	bool uses_non_gpr;
+	bool is_call;
+
+	/* Optional encoder override for substitutions / junk instructions */
+	bool has_custom_request;
+	ZydisEncoderRequest custom_request;
 } MetaInstruction;
 
 typedef struct BasicBlock {
 	MetaInstruction *meta;
 	size_t meta_count;
 	ZyanU64 original_addr;
+	ZyanU64 end_addr;
+	ZyanU64 new_addr;
 
 	struct BasicBlock *target;
 	bool is_target_loop_back;
 	struct BasicBlock *fallthrough;
 	bool is_fallthrough_loop_back;
 
+	size_t function_id;
+	bool is_func_entry;
+
 	uint32_t regs_read;
 	uint32_t regs_write;
 	uint32_t live_in;
 	uint32_t live_out;
+
+	bool flags_read;
+	bool flags_write;
+	bool flags_live_in;
+	bool flags_live_out;
 
 	ZydisRegister rename_map[ZYDIS_REGISTER_MAX_VALUE];
 } BasicBlock;
@@ -75,13 +93,25 @@ typedef struct {
 	size_t capacity;
 } BlockVector;
 
+typedef struct {
+	uint8_t *code;
+	size_t size;
+	size_t alloc_size;
+	bool is_mmap;
+} MutatedPayload;
+
 void	print_graph_cfg(ZydisFormatter* formatter, BasicBlock* bb, char* label);
 void	print_graph_registers(BasicBlock* bb);
-void	analyze_payload(uint8_t* data, size_t length);
+MutatedPayload	analyze_payload(uint8_t* data, size_t length);
+MutatedPayload	analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
+                                    const ZyanU64* entry_offsets, size_t entry_count,
+                                    const MetaOptions* opts);
 
 void	mutate_registers(BasicBlock *bb);
+void	mutate_all(BlockVector *blocks, BasicBlock *entry, const MetaOptions *opts);
 
 uint32_t		get_reg_mask_bit(ZydisRegister reg);
 ZydisRegister	get_reg_from_mask_bit(uint32_t bit_index);
+bool			is_callee_saved(int reg_idx);
 
 #endif /* ANALYSIS_H */

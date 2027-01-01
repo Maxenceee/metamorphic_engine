@@ -33,9 +33,58 @@ find_in_cache(ZyanU64 addr)
 void
 clear_cache(void)
 {
+	for (size_t i = 0; i < cache.size; i++)
+	{
+		if (cache.items[i])
+		{
+			free(cache.items[i]->meta);
+			free(cache.items[i]);
+		}
+	}
 	if (cache.items)
 		free(cache.items);
 	cache = (BlockVector){NULL, 0, 0};
+}
+
+static int
+cmp_u64(const void *a, const void *b)
+{
+	ZyanU64 va = *(const ZyanU64*)a;
+	ZyanU64 vb = *(const ZyanU64*)b;
+	return (va < vb) ? -1 : (va > vb ? 1 : 0);
+}
+
+static bool
+is_high8_reg(ZydisRegister reg)
+{
+	return (reg == ZYDIS_REGISTER_AH || reg == ZYDIS_REGISTER_CH ||
+			reg == ZYDIS_REGISTER_DH || reg == ZYDIS_REGISTER_BH);
+}
+
+static uint32_t
+get_caller_saved_mask(void)
+{
+	return get_reg_mask_bit(ZYDIS_REGISTER_RAX) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RCX) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RDX) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RSI) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RDI) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_R8)  |
+	       get_reg_mask_bit(ZYDIS_REGISTER_R9)  |
+	       get_reg_mask_bit(ZYDIS_REGISTER_R10) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_R11);
+}
+
+static uint32_t
+get_abi_arg_mask(void)
+{
+	return get_reg_mask_bit(ZYDIS_REGISTER_RDI) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RSI) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RDX) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RCX) |
+	       get_reg_mask_bit(ZYDIS_REGISTER_R8)  |
+	       get_reg_mask_bit(ZYDIS_REGISTER_R9)  |
+	       get_reg_mask_bit(ZYDIS_REGISTER_RAX);
 }
 
 void
@@ -43,65 +92,76 @@ compute_block_registers(BasicBlock* bb)
 {
 	if (!bb) return;
 
-	uint32_t current_read = 0;  // Ce que le bloc "consomme" (GEN)
-	uint32_t current_write = 0; // Ce que le bloc "tue" (KILL)
-
-	// for (int i = 0; i < ZYDIS_REGISTER_MAX_VALUE; i++)
-	// {
-	// 	bb->rename_map[i] = ZYDIS_REGISTER_NONE;
-	// }
+	uint32_t current_read = 0;
+	uint32_t current_write = 0;
+	bool flags_read = false;
+	bool flags_write = false;
 
 	for (size_t i = 0; i < bb->meta_count; i++)
 	{
 		MetaInstruction* meta = &bb->meta[i];
 
-		// 1. Détecter les lectures "pures" (GEN)
-		// On ne compte un registre comme "lu" par le bloc QUE s'il n'a pas 
-		// encore été écrit par une instruction précédente du MÊME bloc.
 		uint32_t read_before_write = meta->used_regs_mask & ~current_write;
 		current_read |= read_before_write;
-
-		// 2. Accumuler les écritures (KILL)
-		// Tout registre écrit devient "mort" pour les instructions précédentes.
 		current_write |= meta->modified_regs_mask;
+
+		if (meta->reads_flags && !flags_write)
+			flags_read = true;
+		if (meta->writes_flags)
+			flags_write = true;
 	}
 
-	bb->regs_read = current_read;   // Le set "GEN"
-	bb->regs_write = current_write; // Le set "KILL"
+	bb->regs_read = current_read;
+	bb->regs_write = current_write;
+	bb->flags_read = flags_read;
+	bb->flags_write = flags_write;
 }
 
 void
 analyze_liveness(Vector* all_blocks)
 {
+	for (size_t i = 0; i < vector_size(all_blocks); i++)
+	{
+		BasicBlock* bb = vector_get(all_blocks, i);
+		bb->live_in = 0;
+		bb->live_out = 0;
+		bb->flags_live_in = false;
+		bb->flags_live_out = false;
+	}
+
 	bool changed = true;
 	while (changed)
 	{
 		changed = false;
 
-		// On parcourt tous les blocs du graphe
 		for (size_t i = 0; i < vector_size(all_blocks); i++)
 		{
 			BasicBlock* bb = vector_get(all_blocks, i);
 
-			uint32_t old_live_out = bb->live_out;
 			uint32_t new_live_out = 0;
+			bool new_flags_out = false;
 
-			// 1. LIVE-OUT : Ce qui est vivant à la sortie, c'est ce qui est 
-			// vivant à l'entrée des successeurs
 			if (bb->target)
+			{
 				new_live_out |= bb->target->live_in;
+				new_flags_out |= bb->target->flags_live_in;
+			}
 			if (bb->fallthrough)
+			{
 				new_live_out |= bb->fallthrough->live_in;
+				new_flags_out |= bb->fallthrough->flags_live_in;
+			}
 
 			bb->live_out = new_live_out;
+			bb->flags_live_out = new_flags_out;
 
-			// 2. LIVE-IN : Ce qui est vivant à l'entrée de ce bloc
-			// Formule : GEN | (LIVE_OUT & ~KILL)
 			uint32_t new_live_in = bb->regs_read | (bb->live_out & ~bb->regs_write);
+			bool new_flags_in = bb->flags_read || (bb->flags_live_out && !bb->flags_write);
 
-			if (new_live_in != bb->live_in)
+			if (new_live_in != bb->live_in || new_flags_in != bb->flags_live_in)
 			{
 				bb->live_in = new_live_in;
+				bb->flags_live_in = new_flags_in;
 				changed = true;
 			}
 		}
@@ -109,161 +169,356 @@ analyze_liveness(Vector* all_blocks)
 }
 
 void
-fill_meta_instruction(MetaInstruction *meta, ZydisDecodedInstruction *instr, ZydisDecodedOperand *operands, uint8_t *raw_ptr)
+fill_meta_instruction(MetaInstruction *meta, ZydisDecodedInstruction *instr, ZydisDecodedOperand *operands,
+                      uint8_t *payload_base, ZyanU64 runtime_base, ZyanU64 offset)
 {
-	// 1. Copie des structures de base
+	memset(meta, 0, sizeof(*meta));
 	meta->instr = *instr;
 	memcpy(meta->operands, operands, sizeof(ZydisDecodedOperand) * instr->operand_count);
-	memcpy(meta->raw_bytes, raw_ptr, instr->length);
-	
-	meta->used_regs_mask = 0;
-	meta->modified_regs_mask = 0;
+	memcpy(meta->raw_bytes, payload_base + offset, instr->length);
+	meta->length = instr->length;
+	meta->original_addr = offset;
 
-	// 2. Détection du XOR REG, REG (Mise à zéro)
-	bool is_zeroing_xor = (instr->mnemonic == ZYDIS_MNEMONIC_XOR && 
-						instr->operand_count_visible >= 2 &&
-						operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-						operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
-						operands[0].reg.value == operands[1].reg.value);
+	if (instr->cpu_flags)
+	{
+		meta->reads_flags = (instr->cpu_flags->tested != 0);
+		meta->writes_flags = ((instr->cpu_flags->modified | instr->cpu_flags->set_0 |
+		                       instr->cpu_flags->set_1 | instr->cpu_flags->undefined) != 0);
+	}
 
-	// 3. Analyse de TOUS les opérandes (visibles + cachés/implicites)
-	// Zydis place les registres implicites (comme RAX/RDX pour DIV) 
-	// dans le tableau des opérandes, mais ils sont marqués comme HIDDEN.
+	bool is_zeroing_idiom = ((instr->mnemonic == ZYDIS_MNEMONIC_XOR || instr->mnemonic == ZYDIS_MNEMONIC_SUB) &&
+	                         instr->operand_count_visible >= 2 &&
+	                         operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+	                         operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER &&
+	                         operands[0].reg.value == operands[1].reg.value);
+
 	for (int i = 0; i < instr->operand_count; i++)
 	{
 		const ZydisDecodedOperand* op = &meta->operands[i];
 
 		if (op->type == ZYDIS_OPERAND_TYPE_REGISTER)
 		{
-			uint32_t bit = get_reg_mask_bit(op->reg.value);
-			if (bit == 0) continue;
+			if (is_high8_reg(op->reg.value))
+				meta->uses_high8_reg = true;
 
-			// Action de lecture
-			if (op->actions & ZYDIS_OPERAND_ACTION_READ)
+			uint32_t bit = get_reg_mask_bit(op->reg.value);
+			if (bit == 0)
 			{
-				// On n'ajoute pas en lecture si c'est un XOR d'initialisation
-				if (!is_zeroing_xor)
-				{
-					meta->used_regs_mask |= bit;
-				}
+				if (op->reg.value != ZYDIS_REGISTER_RIP && op->reg.value != ZYDIS_REGISTER_RFLAGS &&
+				    op->reg.value != ZYDIS_REGISTER_EFLAGS && op->reg.value != ZYDIS_REGISTER_FLAGS)
+					meta->uses_non_gpr = true;
+				continue;
 			}
 
-			// Action d'écriture
+			if (op->actions & ZYDIS_OPERAND_ACTION_READ)
+			{
+				if (!is_zeroing_idiom)
+					meta->used_regs_mask |= bit;
+			}
+
 			if (op->actions & ZYDIS_OPERAND_ACTION_WRITE)
 			{
+				/* 8-bit and 16-bit writes preserve upper bits of the 64-bit register */
+				if (op->size <= 16 && !is_zeroing_idiom)
+					meta->used_regs_mask |= bit;
 				meta->modified_regs_mask |= bit;
 			}
 		}
 		else if (op->type == ZYDIS_OPERAND_TYPE_MEMORY)
 		{
-			// Registres utilisés pour l'adresse (toujours une lecture)
-			if (op->mem.base != ZYDIS_REGISTER_NONE)
+			if (op->mem.base == ZYDIS_REGISTER_RIP)
+			{
+				ZyanU64 abs_mem = 0;
+				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(instr, op, runtime_base + offset, &abs_mem)))
+				{
+					meta->has_rip_rel = true;
+					meta->rip_target_abs = abs_mem;
+				}
+			}
+			else if (op->mem.base != ZYDIS_REGISTER_NONE)
+			{
 				meta->used_regs_mask |= get_reg_mask_bit(op->mem.base);
-			
+			}
+
 			if (op->mem.index != ZYDIS_REGISTER_NONE)
+			{
 				meta->used_regs_mask |= get_reg_mask_bit(op->mem.index);
+			}
+		}
+	}
+
+	if (instr->mnemonic == ZYDIS_MNEMONIC_RET)
+	{
+		/* ABI: RET consumes the return value in RAX */
+		meta->used_regs_mask |= get_reg_mask_bit(ZYDIS_REGISTER_RAX);
+	}
+	else if (instr->mnemonic == ZYDIS_MNEMONIC_CALL)
+	{
+		meta->is_call = true;
+		meta->writes_flags = true;
+		/* ABI: CALL clobbers all caller-saved registers */
+		meta->modified_regs_mask |= get_caller_saved_mask();
+
+		ZyanU64 rel_target = 0;
+		if (instr->operand_count_visible >= 1 &&
+		    ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(instr, &operands[0], offset, &rel_target)))
+		{
+			meta->has_branch_target = true;
+			meta->target_abs_addr = rel_target;
+		}
+		if (!meta->is_internal_branch)
+		{
+			meta->used_regs_mask |= get_abi_arg_mask();
+		}
+	}
+	else if (instr->mnemonic == ZYDIS_MNEMONIC_JMP || instr->meta.category == ZYDIS_CATEGORY_COND_BR)
+	{
+		ZyanU64 rel_target = 0;
+		if (instr->operand_count_visible >= 1 &&
+		    ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(instr, &operands[0], offset, &rel_target)))
+		{
+			meta->has_branch_target = true;
+			meta->target_abs_addr = rel_target;
 		}
 	}
 }
 
-BasicBlock*
-build_block_recursive(uint8_t *payload, size_t size, ZyanU64 start_offset)
+/*
+ * Two-pass CFG builder:
+ * 1. Discover all basic block leaders (prevents overlapping blocks on mid-block jumps).
+ * 2. Decode each disjoint block up to the next leader or control-flow terminator.
+ * 3. Link target/fallthrough edges and tag internal CALL targets as separate functions.
+ */
+static BasicBlock*
+build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *entry_offsets, size_t entry_count)
 {
-	if (start_offset >= size) return NULL;
-
-	BasicBlock *existing = find_in_cache(start_offset);
-	if (existing) return existing;
-
 	ZydisDecoder decoder;
 	ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
 
-	BasicBlock *bb = calloc(1, sizeof(BasicBlock));
-	bb->original_addr = start_offset;
-	add_to_cache(bb);
+	size_t cap = (entry_count > 32) ? entry_count * 2 : 64;
+	size_t leader_count = 0;
+	ZyanU64 *leaders = malloc(sizeof(ZyanU64) * cap);
+	ZyanU64 *worklist = malloc(sizeof(ZyanU64) * cap);
+	size_t wl_count = 0;
+	size_t wl_cap = cap;
 
-	MetaInstruction *meta_array = NULL;
-	size_t meta_count = 0;
-	ZyanUSize offset = start_offset;
+	/* Helper macro to add a leader if valid and not already present */
+	#define ADD_LEADER(addr_val) do { \
+		ZyanU64 _a = (addr_val); \
+		if (_a < size) { \
+			bool _found = false; \
+			for (size_t _k = 0; _k < leader_count; _k++) { \
+				if (leaders[_k] == _a) { _found = true; break; } \
+			} \
+			if (!_found) { \
+				if (leader_count >= cap) { cap *= 2; leaders = realloc(leaders, sizeof(ZyanU64) * cap); } \
+				leaders[leader_count++] = _a; \
+				if (wl_count >= wl_cap) { wl_cap *= 2; worklist = realloc(worklist, sizeof(ZyanU64) * wl_cap); } \
+				worklist[wl_count++] = _a; \
+			} \
+		} \
+	} while (0)
 
-	ZydisDecodedInstruction instr;
-	ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
+	for (size_t e = 0; e < entry_count; e++)
+		ADD_LEADER(entry_offsets[e]);
+	if (leader_count == 0)
+		ADD_LEADER(0);
 
-	while (offset < size && ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, payload + offset, size - offset, &instr, operands)))
+	/* Pass 1: Discover all reachable leaders */
+	bool *visited_byte = calloc(size + 1, sizeof(bool));
+	for (size_t w = 0; w < wl_count; w++)
 	{
-		meta_array = realloc(meta_array, sizeof(MetaInstruction) * (meta_count + 1));
+		ZyanUSize offset = worklist[w];
+		ZydisDecodedInstruction instr;
+		ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
 
-		fill_meta_instruction(&meta_array[meta_count], &instr, operands, payload + offset);
-		meta_count++;
-
-		ZyanU64 instr_absolute_addr = offset;
-		offset += instr.length;
-
-		if (instr.mnemonic == ZYDIS_MNEMONIC_RET)
+		while (offset < size && !visited_byte[offset] &&
+		       ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, payload + offset, size - offset, &instr, operands)))
 		{
-			break;
-		}
+			visited_byte[offset] = true;
+			ZyanU64 instr_addr = offset;
+			offset += instr.length;
 
-		if (instr.mnemonic == ZYDIS_MNEMONIC_CALL)
-		{
-			ZyanU64 target_addr;
-			if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_absolute_addr, &target_addr)) && target_addr < size)
+			if (instr.mnemonic == ZYDIS_MNEMONIC_RET)
+				break;
+
+			if (instr.mnemonic == ZYDIS_MNEMONIC_CALL)
 			{
-				bb->is_target_loop_back = (target_addr <= bb->original_addr);
-				bb->target = build_block_recursive(payload, size, target_addr);
+				ZyanU64 target_addr = 0;
+				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_addr, &target_addr)) && target_addr < size)
+					ADD_LEADER(target_addr);
+				ADD_LEADER(offset);
+				break;
 			}
 
-			bb->is_fallthrough_loop_back = (offset <= bb->original_addr);
-			bb->fallthrough = build_block_recursive(payload, size, offset);
-			break;
-		}
-
-		if (instr.mnemonic == ZYDIS_MNEMONIC_JMP)
-		{
-			ZyanU64 target_addr;
-			if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_absolute_addr, &target_addr)) && target_addr < size)
+			if (instr.mnemonic == ZYDIS_MNEMONIC_JMP)
 			{
-				bb->is_target_loop_back = (target_addr <= bb->original_addr);
-				bb->target = build_block_recursive(payload, size, target_addr);
-			}
-			break; // Pas de fallthrough pour un JMP
-		}
-
-		if (instr.meta.category == ZYDIS_CATEGORY_COND_BR)
-		{
-			ZyanU64 target_addr;
-			if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_absolute_addr, &target_addr)) && target_addr < size)
-			{
-				bb->is_target_loop_back = (target_addr <= bb->original_addr);
-				bb->target = build_block_recursive(payload, size, target_addr);
+				ZyanU64 target_addr = 0;
+				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_addr, &target_addr)) && target_addr < size)
+					ADD_LEADER(target_addr);
+				break;
 			}
 
-			bb->is_fallthrough_loop_back = (offset <= bb->original_addr);
-			bb->fallthrough = build_block_recursive(payload, size, offset);
-			break;
+			if (instr.meta.category == ZYDIS_CATEGORY_COND_BR)
+			{
+				ZyanU64 target_addr = 0;
+				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_addr, &target_addr)) && target_addr < size)
+					ADD_LEADER(target_addr);
+				ADD_LEADER(offset);
+				break;
+			}
+		}
+	}
+	free(visited_byte);
+	free(worklist);
+	#undef ADD_LEADER
+
+	qsort(leaders, leader_count, sizeof(ZyanU64), cmp_u64);
+
+	/* Pass 2: Decode disjoint basic blocks */
+	for (size_t i = 0; i < leader_count; i++)
+	{
+		ZyanU64 start = leaders[i];
+		ZyanU64 next_leader = (i + 1 < leader_count) ? leaders[i + 1] : size;
+
+		BasicBlock *bb = calloc(1, sizeof(BasicBlock));
+		bb->original_addr = start;
+		add_to_cache(bb);
+
+		MetaInstruction *meta_array = NULL;
+		size_t meta_count = 0;
+		ZyanUSize offset = start;
+
+		ZydisDecodedInstruction instr;
+		ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
+
+		while (offset < next_leader && offset < size &&
+		       ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, payload + offset, size - offset, &instr, operands)))
+		{
+			meta_array = realloc(meta_array, sizeof(MetaInstruction) * (meta_count + 1));
+			MetaInstruction *m = &meta_array[meta_count++];
+
+			fill_meta_instruction(m, &instr, operands, payload, runtime_base, offset);
+
+			if (m->has_branch_target && m->target_abs_addr < size)
+			{
+				m->is_internal_branch = true;
+			}
+			else if ((m->is_call || m->instr.mnemonic == ZYDIS_MNEMONIC_JMP) && m->has_branch_target)
+			{
+				/* External call or tail-call JMP: convert to actual runtime address & mark ABI args */
+				m->is_call = true;
+				ZyanU64 ext_addr = 0;
+				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], runtime_base + offset, &ext_addr)))
+					m->target_abs_addr = ext_addr;
+				m->used_regs_mask |= get_abi_arg_mask();
+			}
+
+			offset += instr.length;
+
+			if (instr.mnemonic == ZYDIS_MNEMONIC_RET ||
+			    instr.mnemonic == ZYDIS_MNEMONIC_JMP ||
+			    instr.mnemonic == ZYDIS_MNEMONIC_CALL ||
+			    instr.meta.category == ZYDIS_CATEGORY_COND_BR)
+			{
+				break;
+			}
+		}
+
+		bb->meta = meta_array;
+		bb->meta_count = meta_count;
+		bb->end_addr = offset;
+	}
+	free(leaders);
+
+	/* Mark all known function entries before linking edges */
+	for (size_t e = 0; e < entry_count; e++)
+	{
+		BasicBlock *fe = find_in_cache(entry_offsets[e]);
+		if (fe) fe->is_func_entry = true;
+	}
+
+	/* Pass 3: Link edges */
+	for (size_t i = 0; i < cache.size; i++)
+	{
+		BasicBlock *bb = cache.items[i];
+		if (bb->meta_count == 0) continue;
+
+		MetaInstruction *last = &bb->meta[bb->meta_count - 1];
+		ZydisMnemonic mn = last->instr.mnemonic;
+
+		if (mn == ZYDIS_MNEMONIC_RET)
+			continue;
+
+		if (mn == ZYDIS_MNEMONIC_CALL)
+		{
+			if (last->is_internal_branch)
+			{
+				bb->target = find_in_cache(last->target_abs_addr);
+				if (bb->target)
+				{
+					bb->target->is_func_entry = true;
+					bb->is_target_loop_back = (bb->target->original_addr <= bb->original_addr);
+				}
+			}
+			bb->fallthrough = find_in_cache(bb->end_addr);
+			if (bb->fallthrough)
+				bb->is_fallthrough_loop_back = (bb->fallthrough->original_addr <= bb->original_addr);
+		}
+		else if (mn == ZYDIS_MNEMONIC_JMP)
+		{
+			if (last->is_internal_branch)
+			{
+				bb->target = find_in_cache(last->target_abs_addr);
+				if (bb->target)
+				{
+					bb->is_target_loop_back = (bb->target->original_addr <= bb->original_addr);
+					if (bb->target->is_func_entry)
+					{
+						last->is_call = true;
+						last->used_regs_mask |= get_abi_arg_mask();
+					}
+				}
+			}
+		}
+		else if (last->instr.meta.category == ZYDIS_CATEGORY_COND_BR)
+		{
+			if (last->is_internal_branch)
+			{
+				bb->target = find_in_cache(last->target_abs_addr);
+				if (bb->target)
+					bb->is_target_loop_back = (bb->target->original_addr <= bb->original_addr);
+			}
+			bb->fallthrough = find_in_cache(bb->end_addr);
+			if (bb->fallthrough)
+				bb->is_fallthrough_loop_back = (bb->fallthrough->original_addr <= bb->original_addr);
+		}
+		else
+		{
+			/* Block ended because it hit the next leader */
+			bb->fallthrough = find_in_cache(bb->end_addr);
+			if (bb->fallthrough)
+				bb->is_fallthrough_loop_back = (bb->fallthrough->original_addr <= bb->original_addr);
 		}
 	}
 
-	bb->meta = meta_array;
-	bb->meta_count = meta_count;
-	return bb;
+	BasicBlock *entry = find_in_cache(entry_count > 0 ? entry_offsets[0] : 0);
+	if (!entry && cache.size > 0) entry = cache.items[0];
+	if (entry) entry->is_func_entry = true;
+	return entry;
 }
 
-void 
+void
 collect_recursive(BasicBlock* bb, Vector* all_blocks)
 {
 	if (!bb) return;
 
-	// On vérifie si on a déjà ajouté ce bloc au vecteur
-	// (Tu peux utiliser ta fonction cmp_basic_block ici)
 	for (size_t i = 0; i < vector_size(all_blocks); i++)
 	{
 		if (vector_get(all_blocks, i) == bb) return;
 	}
 
-	// On ajoute le bloc actuel
 	vector_push_back(all_blocks, bb);
-
-	// On va voir les voisins
 	collect_recursive(bb->target, all_blocks);
 	collect_recursive(bb->fallthrough, all_blocks);
 }
@@ -271,156 +526,576 @@ collect_recursive(BasicBlock* bb, Vector* all_blocks)
 Vector*
 get_all_blocks_from_graph(BasicBlock* root)
 {
-	Vector* all_blocks = vector_new(sizeof(BasicBlock*), 0);
+	Vector* all_blocks = vector_new(sizeof(BasicBlock*), 16);
 	collect_recursive(root, all_blocks);
 	return all_blocks;
 }
 
-static void
-patch_instruction_in_memory(uint8_t* payload_base, size_t instr_offset, MetaInstruction* meta, BasicBlock* bb)
+static ZydisRegister
+remap_register_preserving_width(ZydisRegister orig_reg, const ZydisRegister rename_map[ZYDIS_REGISTER_MAX_VALUE])
 {
-    uint8_t* target_bytes = payload_base + instr_offset;
+	ZydisRegister canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, orig_reg);
+	if (canonical == ZYDIS_REGISTER_NONE)
+		return orig_reg;
 
-    // Récupérer la carte des segments de l'instruction (offsets de l'opcode, modrm, etc.)
-    ZydisInstructionSegments segments;
-    if (!ZYAN_SUCCESS(ZydisGetInstructionSegments(&meta->instr, &segments)))
-    {
-        return; // Échec de la récupération des segments
-    }
+	ZydisRegister new_canon = rename_map[canonical];
+	if (new_canon == ZYDIS_REGISTER_NONE || new_canon == canonical)
+		return orig_reg;
 
-    // On boucle sur les opérandes de l'instruction
-    for (int i = 0; i < meta->instr.operand_count; i++)
-    {
-        ZydisDecodedOperand* op = &meta->operands[i];
+	ZydisRegisterClass reg_class = ZydisRegisterGetClass(orig_reg);
+	ZyanU8 hw_id = (ZyanU8)ZydisRegisterGetId(new_canon);
 
-        if (op->type == ZYDIS_OPERAND_TYPE_REGISTER)
-        {
-            ZydisRegister orig_reg = op->reg.value;
-            ZydisRegister new_reg = bb->rename_map[orig_reg]; // Ton dictionnaire de swap
-
-            if (new_reg != ZYDIS_REGISTER_NONE && new_reg != orig_reg)
-            {
-                // Calcul de l'ID brut sur 3 bits du registre (0 à 7)
-                uint8_t new_reg_id = 0;
-                if (orig_reg >= ZYDIS_REGISTER_RAX && orig_reg <= ZYDIS_REGISTER_RDI) {
-                    new_reg_id = (uint8_t)(new_reg - ZYDIS_REGISTER_RAX);
-                } else if (orig_reg >= ZYDIS_REGISTER_R8 && orig_reg <= ZYDIS_REGISTER_R15) {
-                    new_reg_id = (uint8_t)(new_reg - ZYDIS_REGISTER_R8);
-                }
-
-                // CAS 1 : Le registre est encodé dans l'Opcode (ex: mov r10b, 0xAA)
-                if (op->encoding == ZYDIS_OPERAND_ENCODING_OPCODE)
-                {
-                    // On cherche le segment de l'opcode
-                    for (int j = 0; j < segments.count; ++j)
-                    {
-                        if (segments.segments[j].type == ZYDIS_INSTR_SEGMENT_OPCODE)
-                        {
-                            size_t opcode_offset = segments.segments[j].offset;
-                            // Nettoie les 3 derniers bits de l'opcode et injecte le nouvel ID
-                            target_bytes[opcode_offset] = (target_bytes[opcode_offset] & 0xF8) | (new_reg_id & 0x07);
-                            break;
-                        }
-                    }
-                }
-                
-                // CAS 2 : Le registre est dans l'octet ModR/M (ex: add, xor, mov reg, reg)
-                else if (meta->instr.raw.modrm.offset > 0)
-                {
-                    size_t modrm_offset = meta->instr.raw.modrm.offset;
-                    uint8_t modrm = target_bytes[modrm_offset];
-
-                    if (op->encoding == ZYDIS_OPERAND_ENCODING_MODRM_REG)
-                    {
-                        // Le champ 'Reg' correspond aux bits 3, 4 et 5 (masque 0xC7 pour nettoyer)
-                        target_bytes[modrm_offset] = (modrm & 0xC7) | ((new_reg_id & 0x07) << 3);
-                    }
-                    else if (op->encoding == ZYDIS_OPERAND_ENCODING_MODRM_RM)
-                    {
-                        // Le champ 'R/M' correspond aux bits 0, 1 et 2 (masque 0xF8 pour nettoyer)
-                        target_bytes[modrm_offset] = (modrm & 0xF8) | (new_reg_id & 0x07);
-                    }
-                }
-            }
-        }
-    }
-}
-
-void
-apply_mutations(uint8_t* data, size_t length, BasicBlock* root)
-{
-    printf("\n----------- Applying Mutations to Memory -----------\n");
-
-    // 1. Débloquer la protection en écriture de la mémoire (.text)
-    long page_size = sysconf(_SC_PAGESIZE);
-    uintptr_t page_start = (uintptr_t)data & ~(page_size - 1);
-    if (mprotect((void*)page_start, page_size * 2, PROT_READ | PROT_WRITE | PROT_EXEC) == -1)
-    {
-        perror("[-] mprotect failed in apply_mutations");
-        return;
-    }
-
-    for (size_t b = 0; b < cache.size; b++)
-    {
-        BasicBlock* bb = cache.items[b];
-        size_t current_instr_offset = bb->original_addr;
-
-        for (size_t i = 0; i < bb->meta_count; i++)
-        {
-            MetaInstruction* meta = &bb->meta[i];
-
-            patch_instruction_in_memory(data, current_instr_offset, meta, bb);
-
-            current_instr_offset += meta->instr.length;
-        }
-    }
-
-    printf("[+] Mutations successfully flashed into memory.\n");
-}
-
-void
-analyze_payload(uint8_t* data, size_t length)
-{
-	printf("\nAnalyzing payload at %p (size: %zu bytes)\n", data, length);
-
-	// 1. Construction du graphe (ton code actuel)
-	BasicBlock* entry_bb = build_block_recursive(data, length, 0);
-
-	// 2. Récupérer TOUS les blocs uniques dans un Vector
-	// On réutilise ton cache global ou on fait un petit parcours
-	Vector* all_blocks = get_all_blocks_from_graph(entry_bb);
-
-	// 3. Analyser les registres GEN/KILL pour CHAQUE bloc (le calcul local)
-	for (size_t i = 0; i < vector_size(all_blocks); i++)
+	ZydisRegister final_reg = ZYDIS_REGISTER_NONE;
+	if (reg_class == ZYDIS_REGCLASS_GPR8)
 	{
-		compute_block_registers(vector_get(all_blocks, i));
+		if (is_high8_reg(orig_reg))
+			return orig_reg;
+		final_reg = ZydisRegisterEncode(reg_class, (hw_id >= 4) ? (hw_id + 4) : hw_id);
+	}
+	else
+	{
+		final_reg = ZydisRegisterEncode(reg_class, hw_id);
 	}
 
-	// 4. Analyser la Liveness (la propagation globale dont je parlais)
+	return (final_reg != ZYDIS_REGISTER_NONE) ? final_reg : orig_reg;
+}
+
+typedef struct {
+	ZyanU64 orig_addr;
+	ZyanU64 new_addr;
+} AddrMapping;
+
+static ZyanU64
+lookup_new_addr(const AddrMapping *map, size_t count, ZyanU64 orig_addr, bool *found)
+{
+	for (size_t i = 0; i < count; i++)
+	{
+		if (map[i].orig_addr == orig_addr)
+		{
+			*found = true;
+			return map[i].new_addr;
+		}
+	}
+	*found = false;
+	return 0;
+}
+
+static bool
+encode_meta_instruction(const MetaInstruction *meta, const BasicBlock *bb,
+                        ZyanU64 new_runtime_addr, const AddrMapping *addr_map, size_t map_count,
+                        bool fit_in_place, uint8_t *out_buf, ZyanUSize *out_len)
+{
+	/* Preserve multi-byte alignment NOPs verbatim */
+	if (meta->instr.mnemonic == ZYDIS_MNEMONIC_NOP && !meta->has_custom_request)
+	{
+		*out_len = meta->length;
+		memcpy(out_buf, meta->raw_bytes, meta->length);
+		return true;
+	}
+
+	/* If instruction is not custom, has no branch/RIP-rel, and uses no renamed register, copy verbatim */
+	if (!meta->has_custom_request && !meta->has_branch_target && !meta->has_rip_rel)
+	{
+		bool any_renamed = false;
+		for (int i = 0; i < meta->instr.operand_count_visible; i++)
+		{
+			const ZydisDecodedOperand *op = &meta->operands[i];
+			if (op->type == ZYDIS_OPERAND_TYPE_REGISTER)
+			{
+				if (remap_register_preserving_width(op->reg.value, bb->rename_map) != op->reg.value)
+				{
+					any_renamed = true;
+					break;
+				}
+			}
+			else if (op->type == ZYDIS_OPERAND_TYPE_MEMORY)
+			{
+				if ((op->mem.base != ZYDIS_REGISTER_NONE && op->mem.base != ZYDIS_REGISTER_RIP &&
+				     remap_register_preserving_width(op->mem.base, bb->rename_map) != op->mem.base) ||
+				    (op->mem.index != ZYDIS_REGISTER_NONE &&
+				     remap_register_preserving_width(op->mem.index, bb->rename_map) != op->mem.index))
+				{
+					any_renamed = true;
+					break;
+				}
+			}
+		}
+		if (!any_renamed)
+		{
+			*out_len = meta->length;
+			memcpy(out_buf, meta->raw_bytes, meta->length);
+			return true;
+		}
+	}
+
+	ZydisEncoderRequest req;
+	if (meta->has_custom_request)
+	{
+		req = meta->custom_request;
+	}
+	else
+	{
+		if (!ZYAN_SUCCESS(ZydisEncoderDecodedInstructionToEncoderRequest(
+				&meta->instr, meta->operands, meta->instr.operand_count_visible, &req)))
+		{
+			return false;
+		}
+	}
+
+	/* Apply register renaming to explicit operands */
+	for (ZyanU8 i = 0; i < req.operand_count; i++)
+	{
+		if (req.operands[i].type == ZYDIS_OPERAND_TYPE_REGISTER)
+		{
+			req.operands[i].reg.value = remap_register_preserving_width(req.operands[i].reg.value, bb->rename_map);
+		}
+		else if (req.operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY)
+		{
+			if (req.operands[i].mem.base != ZYDIS_REGISTER_NONE && req.operands[i].mem.base != ZYDIS_REGISTER_RIP)
+				req.operands[i].mem.base = remap_register_preserving_width(req.operands[i].mem.base, bb->rename_map);
+			if (req.operands[i].mem.index != ZYDIS_REGISTER_NONE)
+				req.operands[i].mem.index = remap_register_preserving_width(req.operands[i].mem.index, bb->rename_map);
+
+			if (meta->has_rip_rel && req.operands[i].mem.base == ZYDIS_REGISTER_RIP)
+			{
+				req.operands[i].mem.displacement = (ZyanI64)meta->rip_target_abs;
+			}
+		}
+	}
+
+	/* Handle branch relocation */
+	if (meta->has_branch_target)
+	{
+		ZyanU64 target_runtime = meta->target_abs_addr;
+		if (meta->is_internal_branch)
+		{
+			bool found = false;
+			ZyanU64 mapped = lookup_new_addr(addr_map, map_count, meta->target_abs_addr, &found);
+			target_runtime = found ? mapped : new_runtime_addr;
+			if (fit_in_place)
+			{
+				req.branch_type = ZYDIS_BRANCH_TYPE_NONE;
+				req.branch_width = ZYDIS_BRANCH_WIDTH_NONE;
+			}
+			else
+			{
+				req.branch_type = ZYDIS_BRANCH_TYPE_NEAR;
+				req.branch_width = ZYDIS_BRANCH_WIDTH_32;
+			}
+		}
+		for (ZyanU8 i = 0; i < req.operand_count; i++)
+		{
+			if (req.operands[i].type == ZYDIS_OPERAND_TYPE_IMMEDIATE)
+			{
+				req.operands[i].imm.u = target_runtime;
+				break;
+			}
+		}
+		*out_len = 15;
+		return ZYAN_SUCCESS(ZydisEncoderEncodeInstructionAbsolute(&req, out_buf, out_len, new_runtime_addr));
+	}
+
+	if (meta->has_rip_rel)
+	{
+		*out_len = 15;
+		return ZYAN_SUCCESS(ZydisEncoderEncodeInstructionAbsolute(&req, out_buf, out_len, new_runtime_addr));
+	}
+
+	*out_len = 15;
+	return ZYAN_SUCCESS(ZydisEncoderEncodeInstruction(&req, out_buf, out_len));
+}
+
+static uint8_t*
+alloc_near_executable(uint8_t *anchor, size_t alloc_size)
+{
+	long page_size = sysconf(_SC_PAGESIZE);
+	size_t aligned_size = ((alloc_size + page_size - 1) / page_size) * page_size;
+
+	/* Try hinting near anchor so rel32/RIP-relative displacements fit in 32 bits */
+	uintptr_t base = (uintptr_t)anchor & ~(uintptr_t)(page_size - 1);
+	for (uintptr_t delta = 0x100000; delta <= 0x40000000; delta += 0x100000)
+	{
+		void *hint = (void*)(base + delta);
+		void *p = mmap(hint, aligned_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+		if (p != MAP_FAILED)
+		{
+			int64_t diff = (int64_t)(uintptr_t)p - (int64_t)(uintptr_t)anchor;
+			if (diff > -0x70000000LL && diff < 0x70000000LL)
+				return (uint8_t*)p;
+			munmap(p, aligned_size);
+		}
+	}
+
+	void *p = mmap(NULL, aligned_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	return (p == MAP_FAILED) ? NULL : (uint8_t*)p;
+}
+
+static MutatedPayload
+emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_base,
+                      const ZyanU64 *entry_offsets, size_t entry_count, bool verbose)
+{
+	uint8_t *out_buf = malloc(orig_length);
+	if (!out_buf)
+		return (MutatedPayload){NULL, 0, 0, false};
+	memcpy(out_buf, orig_data, orig_length);
+
+	/* Build sorted function slot boundaries [slots[f], slots[f+1]) */
+	size_t slot_cap = entry_count + 2;
+	ZyanU64 *slots = malloc(sizeof(ZyanU64) * slot_cap);
+	size_t n_slots = 0;
+	slots[n_slots++] = 0;
+	for (size_t e = 0; e < entry_count; e++)
+	{
+		if (entry_offsets[e] < orig_length)
+			slots[n_slots++] = entry_offsets[e];
+	}
+	qsort(slots, n_slots, sizeof(ZyanU64), cmp_u64);
+	/* Deduplicate */
+	size_t uniq = 0;
+	for (size_t i = 0; i < n_slots; i++)
+	{
+		if (uniq == 0 || slots[i] != slots[uniq - 1])
+			slots[uniq++] = slots[i];
+	}
+	slots[uniq] = orig_length;
+	size_t num_funcs = uniq;
+
+	bool *reverted = calloc(num_funcs, sizeof(bool));
+
+	/* Protect function slots that contain indirect jumps (e.g. switch jump tables) */
+	for (size_t f = 0; f < num_funcs; f++)
+	{
+		ZyanU64 slot_start = slots[f];
+		ZyanU64 slot_end = slots[f + 1];
+		for (size_t b = 0; b < cache.size; b++)
+		{
+			BasicBlock *bb = cache.items[b];
+			if (bb->original_addr < slot_start || bb->original_addr >= slot_end)
+				continue;
+			if (bb->meta_count > 0)
+			{
+				MetaInstruction *last = &bb->meta[bb->meta_count - 1];
+				if (last->instr.mnemonic == ZYDIS_MNEMONIC_JMP && !last->has_branch_target)
+				{
+					reverted[f] = true;
+					break;
+				}
+			}
+		}
+	}
+
+	size_t max_instrs = 0;
+	for (size_t b = 0; b < cache.size; b++)
+		max_instrs += cache.items[b]->meta_count;
+
+	AddrMapping *addr_map = calloc(max_instrs + cache.size + 1, sizeof(AddrMapping));
+	size_t map_count = 0;
+
+	for (int pass = 0; pass < 16; pass++)
+	{
+		size_t cur_map_idx = 0;
+		bool layout_changed = false;
+
+		for (size_t f = 0; f < num_funcs; f++)
+		{
+			ZyanU64 slot_start = slots[f];
+			ZyanU64 slot_end = slots[f + 1];
+
+			if (reverted[f])
+			{
+				memcpy(out_buf + slot_start, orig_data + slot_start, slot_end - slot_start);
+				if (pass == 0)
+				{
+					addr_map[cur_map_idx].orig_addr = slot_start;
+					addr_map[cur_map_idx].new_addr = runtime_base + slot_start;
+					cur_map_idx++;
+					for (size_t b = 0; b < cache.size; b++)
+					{
+						BasicBlock *bb = cache.items[b];
+						if (bb->original_addr > slot_start && bb->original_addr < slot_end)
+						{
+							addr_map[cur_map_idx].orig_addr = bb->original_addr;
+							addr_map[cur_map_idx].new_addr = runtime_base + bb->original_addr;
+							cur_map_idx++;
+						}
+					}
+				}
+				continue;
+			}
+
+			size_t cursor = (size_t)slot_start;
+			size_t slot_map_start = cur_map_idx;
+			bool overflowed = false;
+
+			for (size_t b = 0; b < cache.size; b++)
+			{
+				BasicBlock *bb = cache.items[b];
+				if (bb->original_addr < slot_start || bb->original_addr >= slot_end)
+					continue;
+
+				bb->new_addr = runtime_base + cursor;
+
+				for (size_t i = 0; i < bb->meta_count; i++)
+				{
+					MetaInstruction *meta = &bb->meta[i];
+					ZyanU64 instr_new_addr = runtime_base + cursor;
+
+					if (pass == 0)
+					{
+						if (i == 0 || meta->original_addr != bb->meta[i - 1].original_addr)
+						{
+							addr_map[cur_map_idx].orig_addr = meta->original_addr;
+							addr_map[cur_map_idx].new_addr = instr_new_addr;
+							cur_map_idx++;
+						}
+					}
+					else
+					{
+						for (size_t m = 0; m < map_count; m++)
+						{
+							if (addr_map[m].orig_addr == meta->original_addr &&
+							    (i == 0 || meta->original_addr != bb->meta[i - 1].original_addr))
+							{
+								if (addr_map[m].new_addr != instr_new_addr)
+									layout_changed = true;
+								addr_map[m].new_addr = instr_new_addr;
+								break;
+							}
+						}
+					}
+
+					uint8_t enc_tmp[15];
+					ZyanUSize enc_len = sizeof(enc_tmp);
+					if (!encode_meta_instruction(meta, bb, instr_new_addr, addr_map,
+					                             (pass == 0) ? 0 : map_count, true, enc_tmp, &enc_len))
+					{
+						enc_len = meta->length;
+						memcpy(enc_tmp, meta->raw_bytes, enc_len);
+					}
+
+					if (cursor + enc_len > slot_end)
+					{
+						overflowed = true;
+						break;
+					}
+					memcpy(out_buf + cursor, enc_tmp, enc_len);
+					cursor += enc_len;
+				}
+				if (overflowed) break;
+			}
+
+			if (overflowed)
+			{
+				reverted[f] = true;
+				memcpy(out_buf + slot_start, orig_data + slot_start, slot_end - slot_start);
+				if (pass == 0)
+				{
+					for (size_t m = slot_map_start; m < cur_map_idx; m++)
+						addr_map[m].new_addr = runtime_base + addr_map[m].orig_addr;
+				}
+				else
+				{
+					layout_changed = true;
+					for (size_t m = 0; m < map_count; m++)
+					{
+						if (addr_map[m].orig_addr >= slot_start && addr_map[m].orig_addr < slot_end)
+							addr_map[m].new_addr = runtime_base + addr_map[m].orig_addr;
+					}
+				}
+			}
+			else if (cursor < slot_end)
+			{
+				ZydisEncoderNopFill(out_buf + cursor, slot_end - cursor);
+			}
+		}
+
+		if (pass == 0)
+			map_count = cur_map_idx;
+		else if (!layout_changed)
+			break;
+	}
+
+	if (verbose)
+	{
+		size_t reverted_count = 0;
+		for (size_t f = 0; f < num_funcs; f++)
+			if (reverted[f]) reverted_count++;
+		printf("[+] In-place encoding: %zu/%zu function slots mutated (%zu reverted for size)\n",
+		       num_funcs - reverted_count, num_funcs, reverted_count);
+	}
+
+	free(addr_map);
+	free(reverted);
+	free(slots);
+	return (MutatedPayload){out_buf, orig_length, orig_length, false};
+}
+
+static MutatedPayload
+emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose)
+{
+	if (verbose)
+		printf("\n----------- Re-encoding & Relocating Mutated Code -----------\n");
+
+	size_t max_instrs = 0;
+	for (size_t b = 0; b < cache.size; b++)
+		max_instrs += cache.items[b]->meta_count;
+
+	size_t buf_cap = orig_length * 4 + 4096;
+	uint8_t *out_buf = alloc_near_executable(orig_data, buf_cap);
+	if (!out_buf)
+	{
+		perror("[-] mmap failed for mutated payload");
+		return (MutatedPayload){orig_data, orig_length, 0, false};
+	}
+
+	AddrMapping *addr_map = calloc(max_instrs + cache.size + 1, sizeof(AddrMapping));
+	size_t map_count = 0;
+
+	/* Pass 1 & 2: Encode blocks in address order; iterate until layout stabilizes */
+	size_t total_written = 0;
+	for (int pass = 0; pass < 3; pass++)
+	{
+		size_t cursor = 0;
+		size_t cur_map_idx = 0;
+
+		for (size_t b = 0; b < cache.size; b++)
+		{
+			BasicBlock *bb = cache.items[b];
+			bb->new_addr = (ZyanU64)out_buf + cursor;
+
+			for (size_t i = 0; i < bb->meta_count; i++)
+			{
+				MetaInstruction *meta = &bb->meta[i];
+				ZyanU64 instr_new_addr = (ZyanU64)out_buf + cursor;
+
+				if (pass == 0)
+				{
+					if (i == 0 || meta->original_addr != bb->meta[i - 1].original_addr)
+					{
+						addr_map[cur_map_idx].orig_addr = meta->original_addr;
+						addr_map[cur_map_idx].new_addr = instr_new_addr;
+						cur_map_idx++;
+					}
+				}
+				else
+				{
+					for (size_t m = 0; m < map_count; m++)
+					{
+						if (addr_map[m].orig_addr == meta->original_addr &&
+						    (i == 0 || meta->original_addr != bb->meta[i - 1].original_addr))
+						{
+							addr_map[m].new_addr = instr_new_addr;
+							break;
+						}
+					}
+				}
+
+				uint8_t enc_tmp[15];
+				ZyanUSize enc_len = sizeof(enc_tmp);
+				if (!encode_meta_instruction(meta, bb, instr_new_addr, addr_map,
+				                             (pass == 0) ? 0 : map_count, false, enc_tmp, &enc_len))
+				{
+					/* Fallback to raw bytes if encoder rejects an exotic instruction */
+					enc_len = meta->length;
+					memcpy(enc_tmp, meta->raw_bytes, enc_len);
+				}
+
+				if (cursor + enc_len > buf_cap)
+				{
+					fprintf(stderr, "[-] Output buffer overflow during relocation\n");
+					free(addr_map);
+					return (MutatedPayload){orig_data, orig_length, 0, false};
+				}
+				memcpy(out_buf + cursor, enc_tmp, enc_len);
+				cursor += enc_len;
+			}
+		}
+		if (pass == 0)
+			map_count = cur_map_idx;
+		total_written = cursor;
+	}
+
+	free(addr_map);
+
+	long page_size = sysconf(_SC_PAGESIZE);
+	size_t aligned_size = ((buf_cap + page_size - 1) / page_size) * page_size;
+	if (mprotect(out_buf, aligned_size, PROT_READ | PROT_EXEC) == -1)
+	{
+		perror("[-] mprotect(PROT_READ|PROT_EXEC) failed");
+		munmap(out_buf, aligned_size);
+		return (MutatedPayload){orig_data, orig_length, 0, false};
+	}
+
+	if (verbose)
+		printf("[+] Relocated & encoded %zu bytes (original: %zu bytes) at %p\n",
+		       total_written, orig_length, (void*)out_buf);
+
+	return (MutatedPayload){out_buf, total_written, aligned_size, true};
+}
+
+MutatedPayload
+analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
+                    const ZyanU64* entry_offsets, size_t entry_count,
+                    const MetaOptions* opts)
+{
+	bool verbose = !opts || opts->verbose;
+	bool fit_in_place = opts && opts->fit_in_place;
+
+	clear_cache();
+	if (verbose)
+		printf("\nAnalyzing code at 0x%" PRIx64 " (size: %zu bytes, entries: %zu)\n",
+		       runtime_base, length, entry_count);
+
+	BasicBlock* entry_bb = build_cfg(data, length, runtime_base, entry_offsets, entry_count);
+	Vector* all_blocks = vector_new(sizeof(BasicBlock*), cache.size + 1);
+	for (size_t i = 0; i < cache.size; i++)
+		vector_push_back(all_blocks, cache.items[i]);
+
+	for (size_t i = 0; i < vector_size(all_blocks); i++)
+		compute_block_registers(vector_get(all_blocks, i));
+
 	analyze_liveness(all_blocks);
 
-	printf("Control-flow analysis completed. Total blocks: %zu\n", vector_size(all_blocks));
+	if (verbose)
+		printf("Control-flow analysis completed. Total blocks: %zu\n", vector_size(all_blocks));
 
-	// 5. Affichage final
 	ZydisFormatter formatter;
 	ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
 
-	printf("\n----------- Control Flow Graph -----------\n");
-	print_graph_cfg(&formatter, entry_bb, "ENTRY");
+	if (verbose)
+	{
+		printf("\n----------- Control Flow Graph -----------\n");
+		print_graph_cfg(&formatter, entry_bb, "ENTRY");
 
-	printf("\n----------- Register Usage Analysis -----------\n");
-	print_graph_registers(entry_bb);
+		printf("\n----------- Register Usage Analysis -----------\n");
+		print_graph_registers(entry_bb);
 
-	printf("\n----------- Starting Mutation -----------\n");
+		printf("\n----------- Starting Mutation -----------\n");
+	}
 
-	mutate_registers(entry_bb);
+	mutate_all(&cache, entry_bb, opts);
 
-	printf("\n----------- Mutated Control Flow Graph -----------\n");
-	print_graph_cfg(&formatter, entry_bb, "ENTRY");
-	printf("Ready for code generation...\n");
+	if (verbose)
+	{
+		printf("\n----------- Mutated Control Flow Graph -----------\n");
+		print_graph_cfg(&formatter, entry_bb, "ENTRY");
+	}
 
-	apply_mutations(data, length, entry_bb);
-	printf("Mutations applied to the payload in memory.\n");
-	
+	MutatedPayload result = fit_in_place
+		? emit_mutated_in_place(data, length, runtime_base, entry_offsets, entry_count, verbose)
+		: emit_mutated_payload(data, length, verbose);
+
 	vector_delete(all_blocks);
+	clear_cache();
+	return result;
+}
+
+MutatedPayload
+analyze_payload(uint8_t* data, size_t length)
+{
+	ZyanU64 zero = 0;
+	MetaOptions opts = meta_default_options();
+	opts.verbose = true;
+	opts.fit_in_place = false;
+	return analyze_code_buffer(data, length, (ZyanU64)data, &zero, 1, &opts);
 }
