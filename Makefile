@@ -65,8 +65,8 @@ define update_progress
 	$(eval REMAINING=$(shell expr 20 - $(PROGRESS)))
 	@printf "\r\033[K   $(GREEN)✔$(RESET) %b %-50s$(RESET)\n" "$(1)" "$(2)"
 	@printf "   [$(GREEN)%s$(DIM)%s$(RESET)] %3d%%" \
-		"$(shell printf '%0.s#' $$(seq 1 $(PROGRESS) 2>/dev/null))" \
-		"$(shell printf '%0.s-' $$(seq 1 $(REMAINING) 2>/dev/null))" \
+		"$(shell awk 'BEGIN{for(i=0;i<$(PROGRESS);i++)printf "#"}')" \
+		"$(shell awk 'BEGIN{for(i=0;i<$(REMAINING);i++)printf "-"}')" \
 		"$(PERCENT)"
 endef
 
@@ -94,7 +94,7 @@ define archive_lib
 endef
 
 define link_binary
-	@printf "   $(BOLD)$(BLUE)Linking $(NAME)...$(RESET)\n"
+	@printf "\r\033[K\n   $(BOLD)$(BLUE)Linking $(NAME)...$(RESET)\n"
 	@ERR=$$( $(CC) -fdiagnostics-color=always $(ALL_CFLAGS) $(CLI_OBJS) $(LIB_NAME) -o $(NAME) $(LFLAGS) 2>&1 ); \
 	if [ $$? -ne 0 ] || [ ! -f $(NAME) ]; then \
 		printf "   $(RED)✖ Failed to link $(NAME)$(RESET)\n\n%s\n" "$$ERR"; \
