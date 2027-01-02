@@ -77,15 +77,21 @@ static MetaFormat
 detect_format(const uint8_t *buf, size_t size, MetaFormat requested)
 {
 	if (requested != META_FORMAT_AUTO)
+	{
 		return requested;
+	}
 	if (size >= 4 && buf[0] == 0x7f && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F')
+	{
 		return META_FORMAT_ELF64;
+	}
 	if (size >= 4)
 	{
 		uint32_t magic;
 		memcpy(&magic, buf, 4);
 		if (magic == 0xfeedfacfU || magic == 0xbebafecaU || magic == 0xcafebabeU)
+		{
 			return META_FORMAT_MACHO64;
+		}
 	}
 	return META_FORMAT_AUTO;
 }
@@ -95,17 +101,23 @@ static bool
 extract_x86_64_from_fat(const uint8_t *buf, size_t size, size_t *slice_off, size_t *slice_size)
 {
 	if (size < sizeof(struct fat_header))
+	{
 		return false;
+	}
 	uint32_t magic;
 	memcpy(&magic, buf, 4);
 	if (magic != FAT_MAGIC && magic != FAT_CIGAM)
+	{
 		return false;
+	}
 
 	bool swap = (magic == FAT_CIGAM);
 	const struct fat_header *fh = (const struct fat_header*)buf;
 	uint32_t nfat = swap ? ntohl(fh->nfat_arch) : fh->nfat_arch;
 	if (sizeof(struct fat_header) + (size_t)nfat * sizeof(struct fat_arch) > size)
+	{
 		return false;
+	}
 
 	const struct fat_arch *archs = (const struct fat_arch*)(buf + sizeof(struct fat_header));
 	for (uint32_t i = 0; i < nfat; i++)
@@ -144,7 +156,9 @@ run_code_pipeline(const uint8_t *code, size_t size, const MetaOptions *opts, boo
 	apply_seed(&local_opts);
 
 	if (local_opts.verbose && (local_opts.log_flags & META_LOG_BANNER))
+	{
 		meta_print_banner();
+	}
 
 	ZyanU64 runtime_base = (local_opts.runtime_base != 0) ? local_opts.runtime_base : (ZyanU64)(uintptr_t)code;
 	ZyanU64 default_entry = 0;
@@ -211,14 +225,17 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 
 	MetaFormat fmt = detect_format(buf, size, local_opts.format);
 	if (fmt == META_FORMAT_RAW_CODE)
+	{
 		return meta_mutate_code(buf, size, &local_opts);
+	}
 
 	size_t work_off = 0;
 	size_t work_size = size;
 #ifdef __APPLE__
 	if (fmt == META_FORMAT_MACHO64)
 	{
-		size_t fat_off = 0, fat_sz = 0;
+		size_t fat_off = 0;
+		size_t fat_sz = 0;
 		if (extract_x86_64_from_fat(buf, size, &fat_off, &fat_sz))
 		{
 			work_off = fat_off;
@@ -237,7 +254,9 @@ meta_mutate_binary_buffer(const uint8_t *buf, size_t size, const MetaOptions *op
 	memcpy(work_buf, buf + work_off, work_size);
 
 	if (local_opts.verbose && (local_opts.log_flags & META_LOG_BANNER))
+	{
 		meta_print_banner();
+	}
 
 	MetaStatus st = META_ERR_UNSUPPORTED_FORMAT;
 	if (fmt == META_FORMAT_ELF64)
@@ -278,14 +297,20 @@ meta_mutate_file_ex(const char *input_path, const char *output_path,
 {
 	if (!input_path || !output_path)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "NULL input or output path");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "NULL input or output path");
+		}
 		return META_ERR_INVALID_ARG;
 	}
 
 	FILE *f = fopen(input_path, "rb");
 	if (!f)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Failed to open input file: %s", input_path);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Failed to open input file: %s", input_path);
+		}
 		return META_ERR_IO;
 	}
 
@@ -294,7 +319,10 @@ meta_mutate_file_ex(const char *input_path, const char *output_path,
 	fseek(f, 0, SEEK_SET);
 	if (file_size_l <= 0)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Empty or invalid input file: %s", input_path);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Empty or invalid input file: %s", input_path);
+		}
 		fclose(f);
 		return META_ERR_IO;
 	}
@@ -303,13 +331,19 @@ meta_mutate_file_ex(const char *input_path, const char *output_path,
 	uint8_t *in_buf = malloc(file_size);
 	if (!in_buf)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Out of memory reading %s", input_path);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Out of memory reading %s", input_path);
+		}
 		fclose(f);
 		return META_ERR_OUT_OF_MEMORY;
 	}
 	if (fread(in_buf, 1, file_size, f) != file_size)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Failed to read %s", input_path);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Failed to read %s", input_path);
+		}
 		free(in_buf);
 		fclose(f);
 		return META_ERR_IO;
@@ -324,24 +358,35 @@ meta_mutate_file_ex(const char *input_path, const char *output_path,
 
 	if (res.status != META_OK)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "%s", res.error_msg);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "%s", res.error_msg);
+		}
 		meta_free_result(&res);
 		return res.status;
 	}
 
 	if (stats_out)
+	{
 		*stats_out = res.stats;
+	}
 
 	FILE *out = fopen(output_path, "wb");
 	if (!out)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Failed to open output file: %s", output_path);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Failed to open output file: %s", output_path);
+		}
 		meta_free_result(&res);
 		return META_ERR_IO;
 	}
 	if (fwrite(res.data, 1, res.size, out) != res.size)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Failed to write output file: %s", output_path);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Failed to write output file: %s", output_path);
+		}
 		fclose(out);
 		meta_free_result(&res);
 		return META_ERR_IO;
@@ -357,15 +402,19 @@ meta_mutate_file_ex(const char *input_path, const char *output_path,
 		char cmd[1024];
 		snprintf(cmd, sizeof(cmd), "codesign -s - -f \"%s\" >/dev/null 2>&1", output_path);
 		int cs = system(cmd);
-		if (cs != 0 && local_opts.verbose)
+		if (cs != 0 && local_opts.verbose && (local_opts.log_flags & META_LOG_SUMMARY))
+		{
 			fprintf(stderr, "[!] Warning: codesign failed (status=%d)\n", cs);
+		}
 	}
 #else
 	(void)fmt;
 #endif
 
 	if (local_opts.verbose && (local_opts.log_flags & META_LOG_SUMMARY))
+	{
 		printf("[+] Mutated binary written to %s\n", output_path);
+	}
 
 	return META_OK;
 }
@@ -381,11 +430,17 @@ void
 meta_free_result(MetaResult *result)
 {
 	if (!result || !result->data)
+	{
 		return;
+	}
 	if (result->is_mmap)
+	{
 		munmap(result->data, result->alloc_size);
+	}
 	else
+	{
 		free(result->data);
+	}
 	result->data = NULL;
 	result->size = 0;
 	result->alloc_size = 0;

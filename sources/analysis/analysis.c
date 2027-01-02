@@ -45,7 +45,9 @@ clear_cache(void)
 		}
 	}
 	if (cache.items)
+	{
 		free(cache.items);
+	}
 	cache = (BlockVector){NULL, 0, 0};
 }
 
@@ -93,7 +95,10 @@ get_abi_arg_mask(void)
 void
 compute_block_registers(BasicBlock* bb)
 {
-	if (!bb) return;
+	if (!bb)
+	{
+		return;
+	}
 
 	uint32_t current_read = 0;
 	uint32_t current_write = 0;
@@ -109,9 +114,13 @@ compute_block_registers(BasicBlock* bb)
 		current_write |= meta->modified_regs_mask;
 
 		if (meta->reads_flags && !flags_write)
+		{
 			flags_read = true;
+		}
 		if (meta->writes_flags)
+		{
 			flags_write = true;
+		}
 	}
 
 	bb->regs_read = current_read;
@@ -202,7 +211,9 @@ fill_meta_instruction(MetaInstruction *meta, ZydisDecodedInstruction *instr, Zyd
 		if (op->type == ZYDIS_OPERAND_TYPE_REGISTER)
 		{
 			if (is_high8_reg(op->reg.value))
+			{
 				meta->uses_high8_reg = true;
+			}
 
 			uint32_t bit = get_reg_mask_bit(op->reg.value);
 			if (bit == 0)
@@ -216,14 +227,18 @@ fill_meta_instruction(MetaInstruction *meta, ZydisDecodedInstruction *instr, Zyd
 			if (op->actions & ZYDIS_OPERAND_ACTION_READ)
 			{
 				if (!is_zeroing_idiom)
+				{
 					meta->used_regs_mask |= bit;
+				}
 			}
 
 			if (op->actions & ZYDIS_OPERAND_ACTION_WRITE)
 			{
 				/* 8-bit and 16-bit writes preserve upper bits of the 64-bit register */
 				if (op->size <= 16 && !is_zeroing_idiom)
+				{
 					meta->used_regs_mask |= bit;
+				}
 				meta->modified_regs_mask |= bit;
 			}
 		}
@@ -323,9 +338,13 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 	} while (0)
 
 	for (size_t e = 0; e < entry_count; e++)
+	{
 		ADD_LEADER(entry_offsets[e]);
+	}
 	if (leader_count == 0)
+	{
 		ADD_LEADER(0);
+	}
 
 	/* Pass 1: Discover all reachable leaders */
 	bool *visited_byte = calloc(size + 1, sizeof(bool));
@@ -343,13 +362,17 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 			offset += instr.length;
 
 			if (instr.mnemonic == ZYDIS_MNEMONIC_RET)
+			{
 				break;
+			}
 
 			if (instr.mnemonic == ZYDIS_MNEMONIC_CALL)
 			{
 				ZyanU64 target_addr = 0;
 				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_addr, &target_addr)) && target_addr < size)
+				{
 					ADD_LEADER(target_addr);
+				}
 				ADD_LEADER(offset);
 				break;
 			}
@@ -358,7 +381,9 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 			{
 				ZyanU64 target_addr = 0;
 				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_addr, &target_addr)) && target_addr < size)
+				{
 					ADD_LEADER(target_addr);
+				}
 				break;
 			}
 
@@ -366,7 +391,9 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 			{
 				ZyanU64 target_addr = 0;
 				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], instr_addr, &target_addr)) && target_addr < size)
+				{
 					ADD_LEADER(target_addr);
+				}
 				ADD_LEADER(offset);
 				break;
 			}
@@ -413,7 +440,9 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 				m->is_call = true;
 				ZyanU64 ext_addr = 0;
 				if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], runtime_base + offset, &ext_addr)))
+				{
 					m->target_abs_addr = ext_addr;
+				}
 				m->used_regs_mask |= get_abi_arg_mask();
 			}
 
@@ -438,20 +467,28 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 	for (size_t e = 0; e < entry_count; e++)
 	{
 		BasicBlock *fe = find_in_cache(entry_offsets[e]);
-		if (fe) fe->is_func_entry = true;
+		if (fe)
+		{
+			fe->is_func_entry = true;
+		}
 	}
 
 	/* Pass 3: Link edges */
 	for (size_t i = 0; i < cache.size; i++)
 	{
 		BasicBlock *bb = cache.items[i];
-		if (bb->meta_count == 0) continue;
+		if (bb->meta_count == 0)
+		{
+			continue;
+		}
 
 		MetaInstruction *last = &bb->meta[bb->meta_count - 1];
 		ZydisMnemonic mn = last->instr.mnemonic;
 
 		if (mn == ZYDIS_MNEMONIC_RET)
+		{
 			continue;
+		}
 
 		if (mn == ZYDIS_MNEMONIC_CALL)
 		{
@@ -466,7 +503,9 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 			}
 			bb->fallthrough = find_in_cache(bb->end_addr);
 			if (bb->fallthrough)
+			{
 				bb->is_fallthrough_loop_back = (bb->fallthrough->original_addr <= bb->original_addr);
+			}
 		}
 		else if (mn == ZYDIS_MNEMONIC_JMP)
 		{
@@ -490,35 +529,53 @@ build_cfg(uint8_t *payload, size_t size, ZyanU64 runtime_base, const ZyanU64 *en
 			{
 				bb->target = find_in_cache(last->target_abs_addr);
 				if (bb->target)
+				{
 					bb->is_target_loop_back = (bb->target->original_addr <= bb->original_addr);
+				}
 			}
 			bb->fallthrough = find_in_cache(bb->end_addr);
 			if (bb->fallthrough)
+			{
 				bb->is_fallthrough_loop_back = (bb->fallthrough->original_addr <= bb->original_addr);
+			}
 		}
 		else
 		{
 			/* Block ended because it hit the next leader */
 			bb->fallthrough = find_in_cache(bb->end_addr);
 			if (bb->fallthrough)
+			{
 				bb->is_fallthrough_loop_back = (bb->fallthrough->original_addr <= bb->original_addr);
+			}
 		}
 	}
 
 	BasicBlock *entry = find_in_cache(entry_count > 0 ? entry_offsets[0] : 0);
-	if (!entry && cache.size > 0) entry = cache.items[0];
-	if (entry) entry->is_func_entry = true;
+	if (!entry && cache.size > 0)
+	{
+		entry = cache.items[0];
+	}
+	if (entry)
+	{
+		entry->is_func_entry = true;
+	}
 	return entry;
 }
 
 void
 collect_recursive(BasicBlock* bb, Vector* all_blocks)
 {
-	if (!bb) return;
+	if (!bb)
+	{
+		return;
+	}
 
 	for (size_t i = 0; i < vector_size(all_blocks); i++)
 	{
-		if (vector_get(all_blocks, i) == bb) return;
+		if (vector_get(all_blocks, i) == bb)
+		{
+			return;
+		}
 	}
 
 	vector_push_back(all_blocks, bb);
@@ -539,11 +596,15 @@ remap_register_preserving_width(ZydisRegister orig_reg, const ZydisRegister rena
 {
 	ZydisRegister canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, orig_reg);
 	if (canonical == ZYDIS_REGISTER_NONE)
+	{
 		return orig_reg;
+	}
 
 	ZydisRegister new_canon = rename_map[canonical];
 	if (new_canon == ZYDIS_REGISTER_NONE || new_canon == canonical)
+	{
 		return orig_reg;
+	}
 
 	ZydisRegisterClass reg_class = ZydisRegisterGetClass(orig_reg);
 	ZyanU8 hw_id = (ZyanU8)ZydisRegisterGetId(new_canon);
@@ -552,7 +613,9 @@ remap_register_preserving_width(ZydisRegister orig_reg, const ZydisRegister rena
 	if (reg_class == ZYDIS_REGCLASS_GPR8)
 	{
 		if (is_high8_reg(orig_reg))
+		{
 			return orig_reg;
+		}
 		final_reg = ZydisRegisterEncode(reg_class, (hw_id >= 4) ? (hw_id + 4) : hw_id);
 	}
 	else
@@ -655,9 +718,13 @@ encode_meta_instruction(const MetaInstruction *meta, const BasicBlock *bb,
 		else if (req.operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY)
 		{
 			if (req.operands[i].mem.base != ZYDIS_REGISTER_NONE && req.operands[i].mem.base != ZYDIS_REGISTER_RIP)
+			{
 				req.operands[i].mem.base = remap_register_preserving_width(req.operands[i].mem.base, bb->rename_map);
+			}
 			if (req.operands[i].mem.index != ZYDIS_REGISTER_NONE)
+			{
 				req.operands[i].mem.index = remap_register_preserving_width(req.operands[i].mem.index, bb->rename_map);
+			}
 
 			if (meta->has_rip_rel && req.operands[i].mem.base == ZYDIS_REGISTER_RIP)
 			{
@@ -724,7 +791,9 @@ alloc_near_executable(uint8_t *anchor, size_t alloc_size)
 		{
 			int64_t diff = (int64_t)(uintptr_t)p - (int64_t)(uintptr_t)anchor;
 			if (diff > -0x70000000LL && diff < 0x70000000LL)
+			{
 				return (uint8_t*)p;
+			}
 			munmap(p, aligned_size);
 		}
 	}
@@ -740,7 +809,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 {
 	uint8_t *out_buf = malloc(orig_length);
 	if (!out_buf)
+	{
 		return (MutatedPayload){NULL, 0, 0, false, {0}};
+	}
 	memcpy(out_buf, orig_data, orig_length);
 
 	/* Build sorted function slot boundaries [slots[f], slots[f+1]) */
@@ -751,7 +822,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 	for (size_t e = 0; e < entry_count; e++)
 	{
 		if (entry_offsets[e] < orig_length)
+		{
 			slots[n_slots++] = entry_offsets[e];
+		}
 	}
 	qsort(slots, n_slots, sizeof(ZyanU64), cmp_u64);
 	/* Deduplicate */
@@ -759,7 +832,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 	for (size_t i = 0; i < n_slots; i++)
 	{
 		if (uniq == 0 || slots[i] != slots[uniq - 1])
+		{
 			slots[uniq++] = slots[i];
+		}
 	}
 	slots[uniq] = orig_length;
 	size_t num_funcs = uniq;
@@ -775,7 +850,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 		{
 			BasicBlock *bb = cache.items[b];
 			if (bb->original_addr < slot_start || bb->original_addr >= slot_end)
+			{
 				continue;
+			}
 			if (bb->meta_count > 0)
 			{
 				MetaInstruction *last = &bb->meta[bb->meta_count - 1];
@@ -790,7 +867,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 
 	size_t max_instrs = 0;
 	for (size_t b = 0; b < cache.size; b++)
+	{
 		max_instrs += cache.items[b]->meta_count;
+	}
 
 	AddrMapping *addr_map = calloc(max_instrs + cache.size + 1, sizeof(AddrMapping));
 	size_t map_count = 0;
@@ -835,7 +914,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 			{
 				BasicBlock *bb = cache.items[b];
 				if (bb->original_addr < slot_start || bb->original_addr >= slot_end)
+				{
 					continue;
+				}
 
 				bb->new_addr = runtime_base + cursor;
 
@@ -861,7 +942,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 							    (i == 0 || meta->original_addr != bb->meta[i - 1].original_addr))
 							{
 								if (addr_map[m].new_addr != instr_new_addr)
+								{
 									layout_changed = true;
+								}
 								addr_map[m].new_addr = instr_new_addr;
 								break;
 							}
@@ -885,7 +968,10 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 					memcpy(out_buf + cursor, enc_tmp, enc_len);
 					cursor += enc_len;
 				}
-				if (overflowed) break;
+				if (overflowed)
+				{
+					break;
+				}
 			}
 
 			if (overflowed)
@@ -895,7 +981,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 				if (pass == 0)
 				{
 					for (size_t m = slot_map_start; m < cur_map_idx; m++)
+					{
 						addr_map[m].new_addr = runtime_base + addr_map[m].orig_addr;
+					}
 				}
 				else
 				{
@@ -903,7 +991,9 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 					for (size_t m = 0; m < map_count; m++)
 					{
 						if (addr_map[m].orig_addr >= slot_start && addr_map[m].orig_addr < slot_end)
+						{
 							addr_map[m].new_addr = runtime_base + addr_map[m].orig_addr;
+						}
 					}
 				}
 			}
@@ -914,14 +1004,23 @@ emit_mutated_in_place(uint8_t* orig_data, size_t orig_length, ZyanU64 runtime_ba
 		}
 
 		if (pass == 0)
+		{
 			map_count = cur_map_idx;
+		}
 		else if (!layout_changed)
+		{
 			break;
+		}
 	}
 
 	size_t reverted_count = 0;
 	for (size_t f = 0; f < num_funcs; f++)
-		if (reverted[f]) reverted_count++;
+	{
+		if (reverted[f])
+		{
+			reverted_count++;
+		}
+	}
 	if (stats)
 	{
 		stats->functions_total = num_funcs;
@@ -946,11 +1045,15 @@ static MutatedPayload
 emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose, MetaStats *stats)
 {
 	if (verbose)
+	{
 		printf("\n----------- Re-encoding & Relocating Mutated Code -----------\n");
+	}
 
 	size_t max_instrs = 0;
 	for (size_t b = 0; b < cache.size; b++)
+	{
 		max_instrs += cache.items[b]->meta_count;
+	}
 
 	size_t buf_cap = orig_length * 4 + 4096;
 	uint8_t *out_buf = alloc_near_executable(orig_data, buf_cap);
@@ -1023,7 +1126,9 @@ emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose, MetaS
 			}
 		}
 		if (pass == 0)
+		{
 			map_count = cur_map_idx;
+		}
 		total_written = cursor;
 	}
 
@@ -1048,8 +1153,10 @@ emit_mutated_payload(uint8_t* orig_data, size_t orig_length, bool verbose, MetaS
 	}
 
 	if (verbose)
+	{
 		printf("[+] Relocated & encoded %zu bytes (original: %zu bytes) at %p\n",
 		       total_written, orig_length, (void*)out_buf);
+	}
 
 	return (MutatedPayload){out_buf, total_written, aligned_size, true, stats ? *stats : (MetaStats){0}};
 }
@@ -1069,22 +1176,30 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 
 	clear_cache();
 	if (flags & META_LOG_SUMMARY)
+	{
 		printf("\nAnalyzing code at 0x%" PRIx64 " (size: %zu bytes, entries: %zu)\n",
 		       runtime_base, length, entry_count);
+	}
 
 	BasicBlock* entry_bb = build_cfg(data, length, runtime_base, entry_offsets, entry_count);
 	Vector* all_blocks = vector_new(sizeof(BasicBlock*), cache.size + 1);
 	for (size_t i = 0; i < cache.size; i++)
+	{
 		vector_push_back(all_blocks, cache.items[i]);
+	}
 
 	for (size_t i = 0; i < vector_size(all_blocks); i++)
+	{
 		compute_block_registers(vector_get(all_blocks, i));
+	}
 
 	analyze_liveness(all_blocks);
 	stats.blocks_total = vector_size(all_blocks);
 
 	if (flags & META_LOG_SUMMARY)
+	{
 		printf("Control-flow analysis completed. Total blocks: %zu\n", vector_size(all_blocks));
+	}
 
 	ZydisFormatter formatter;
 	ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
@@ -1110,7 +1225,9 @@ analyze_code_buffer(uint8_t* data, size_t length, ZyanU64 runtime_base,
 	}
 
 	if (flags & META_LOG_MUTATIONS)
+	{
 		printf("\n----------- Starting Mutation -----------\n");
+	}
 
 	mutate_all(&cache, entry_bb, opts, &stats);
 

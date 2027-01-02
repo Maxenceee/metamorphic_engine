@@ -11,7 +11,10 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 {
 	if (!file_buf || file_size < sizeof(Elf64_Ehdr_t))
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "File too small to be ELF64");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "File too small to be ELF64");
+		}
 		return META_ERR_PARSE;
 	}
 
@@ -20,7 +23,10 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	    ehdr->e_ident[2] != ELF_MAGIC2 || ehdr->e_ident[3] != ELF_MAGIC3 ||
 	    ehdr->e_ident[4] != ELFCLASS64 || ehdr->e_machine != EM_X86_64)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Unsupported ELF (expected ELF64 x86_64)");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Unsupported ELF (expected ELF64 x86_64)");
+		}
 		return META_ERR_UNSUPPORTED_FORMAT;
 	}
 
@@ -28,7 +34,10 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	    ehdr->e_shoff + (uint64_t)ehdr->e_shnum * ehdr->e_shentsize > file_size ||
 	    ehdr->e_shstrndx >= ehdr->e_shnum)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Invalid ELF section header table");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Invalid ELF section header table");
+		}
 		return META_ERR_PARSE;
 	}
 
@@ -36,7 +45,10 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	Elf64_Shdr_t *shstr = &shdrs[ehdr->e_shstrndx];
 	if (shstr->sh_offset + shstr->sh_size > file_size)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Invalid ELF shstrtab");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Invalid ELF shstrtab");
+		}
 		return META_ERR_PARSE;
 	}
 	const char *strtab = (const char*)(file_buf + shstr->sh_offset);
@@ -54,7 +66,10 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 
 	if (text_idx < 0 || shdrs[text_idx].sh_offset + shdrs[text_idx].sh_size > file_size || shdrs[text_idx].sh_size == 0)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Could not locate valid .text section");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Could not locate valid .text section");
+		}
 		return META_ERR_PARSE;
 	}
 
@@ -66,10 +81,14 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	size_t entry_count = 0;
 	ZyanU64 *entries = malloc(sizeof(ZyanU64) * entry_cap);
 	if (!entries)
+	{
 		return META_ERR_OUT_OF_MEMORY;
+	}
 
 	if (ehdr->e_entry >= text_addr && ehdr->e_entry < text_addr + text_size)
+	{
 		entries[entry_count++] = ehdr->e_entry - text_addr;
+	}
 
 	for (uint16_t i = 0; i < ehdr->e_shnum; i++)
 	{
@@ -88,7 +107,13 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 					uint64_t rel = syms[s].st_value - text_addr;
 					bool dup = false;
 					for (size_t k = 0; k < entry_count; k++)
-						if (entries[k] == rel) { dup = true; break; }
+					{
+						if (entries[k] == rel)
+						{
+							dup = true;
+							break;
+						}
+					}
 					if (!dup)
 					{
 						if (entry_count >= entry_cap)
@@ -124,7 +149,13 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 					{
 						bool dup = false;
 						for (size_t k = 0; k < entry_count; k++)
-							if (entries[k] == target) { dup = true; break; }
+						{
+							if (entries[k] == target)
+							{
+								dup = true;
+								break;
+							}
+						}
 						if (!dup)
 						{
 							if (entry_count >= entry_cap)
@@ -146,11 +177,15 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	}
 
 	if (entry_count == 0)
+	{
 		entries[entry_count++] = 0;
+	}
 
 	if (opts && opts->verbose && (opts->log_flags & META_LOG_SUMMARY))
+	{
 		printf("[*] ELF64 .text: vaddr=0x%" PRIx64 " offset=0x%" PRIx64 " size=%" PRIu64 " bytes (%zu functions)\n",
 		       text_addr, text_off, text_size, entry_count);
+	}
 
 	MetaOptions local_opts = opts ? *opts : meta_default_options();
 	local_opts.fit_in_place = true;
@@ -163,13 +198,18 @@ rewrite_elf64_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 
 	if (!mutated.code || mutated.size != text_size)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Code mutation failed for ELF64 .text");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Code mutation failed for ELF64 .text");
+		}
 		free(mutated.code);
 		return META_ERR_MUTATION_FAILED;
 	}
 
 	if (stats_out)
+	{
 		*stats_out = mutated.stats;
+	}
 
 	memcpy(file_buf + text_off, mutated.code, text_size);
 	free(mutated.code);

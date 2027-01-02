@@ -56,45 +56,75 @@ main(int argc, char **argv)
 	for (int i = 1; i < argc; i++)
 	{
 		if (strcmp(argv[i], "--quiet") == 0 || strcmp(argv[i], "-q") == 0)
+		{
 			opts.verbose = false;
+		}
 		else if (strcmp(argv[i], "--show-cfg") == 0)
+		{
 			opts.log_flags |= META_LOG_CFG;
+		}
 		else if (strcmp(argv[i], "--show-regs") == 0)
+		{
 			opts.log_flags |= META_LOG_REGISTERS;
+		}
 		else if (strcmp(argv[i], "--show-muts") == 0)
+		{
 			opts.log_flags |= META_LOG_MUTATIONS;
+		}
 		else if (strcmp(argv[i], "--show-diff") == 0)
+		{
 			opts.log_flags |= META_LOG_MUTATED_CFG;
+		}
 		else if (strcmp(argv[i], "--no-banner") == 0)
+		{
 			opts.log_flags &= ~META_LOG_BANNER;
+		}
 		else if (strcmp(argv[i], "--log-all") == 0)
+		{
 			opts.log_flags = META_LOG_ALL;
+		}
 		else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc)
+		{
 			opts.seed = (uint32_t)strtoul(argv[++i], NULL, 10);
+		}
 		else if (strcmp(argv[i], "--rate") == 0 && i + 1 < argc)
 		{
 			unsigned long r = strtoul(argv[++i], NULL, 10);
 			opts.mutation_rate = (uint8_t)(r > 100 ? 100 : r);
 		}
 		else if (strcmp(argv[i], "--stats") == 0)
+		{
 			show_stats = true;
+		}
 		else if (strcmp(argv[i], "--no-rename") == 0)
+		{
 			opts.enable_renaming = false;
+		}
 		else if (strcmp(argv[i], "--no-sub") == 0)
+		{
 			opts.enable_substitution = false;
+		}
 		else if (strcmp(argv[i], "--no-reord") == 0)
+		{
 			opts.enable_reordering = false;
+		}
 		else if (strcmp(argv[i], "--no-junk") == 0)
+		{
 			opts.enable_dead_code = false;
+		}
 		else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)
 		{
 			print_usage(argv[0]);
 			return 0;
 		}
 		else if (!input_path)
+		{
 			input_path = argv[i];
+		}
 		else if (!output_path)
+		{
 			output_path = argv[i];
+		}
 		else
 		{
 			print_usage(argv[0]);
@@ -118,7 +148,9 @@ main(int argc, char **argv)
 	}
 
 	if (show_stats)
+	{
 		print_stats(&stats);
+	}
 
 	return 0;
 }

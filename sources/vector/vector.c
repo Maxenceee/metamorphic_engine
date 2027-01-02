@@ -6,7 +6,10 @@ Vector*
 vector_new(size_t type, size_t initial_capacity)
 {
 	Vector *vec = malloc(sizeof(Vector));
-	if (!vec) return NULL;
+	if (!vec)
+	{
+		return NULL;
+	}
 	vec->data = malloc(type * initial_capacity);
 	if (!vec->data)
 	{
@@ -25,11 +28,18 @@ vector_push_back(Vector *vec, void *item)
 	if (vec->size >= vec->capacity)
 	{
 		if (vec->capacity == 0)
+		{
 			vec->capacity = 16;
+		}
 		else
+		{
 			vec->capacity *= 2;
+		}
 		vec->data = realloc(vec->data, vec->type_size * vec->capacity);
-		if (!vec->data) return 0;
+		if (!vec->data)
+		{
+			return 0;
+		}
 	}
 	vec->data[vec->size++] = item;
 	return vec->size;
@@ -52,14 +62,19 @@ void
 vector_delete(Vector *vec)
 {
 	if (vec->data)
+	{
 		free(vec->data);
+	}
 	free(vec);
 }
 
 void*
 vector_get(Vector *vec, size_t index)
 {
-	if (index >= vec->size) return NULL;
+	if (index >= vec->size)
+	{
+		return NULL;
+	}
 	return vec->data[index];
 }
 

@@ -1,46 +1,47 @@
 # metamorphic_engine
 
-Moteur métamorphique **x86-64** (analyse CFG/liveness + ré-encodage/relocalisation via **Zydis**) fourni sous forme de bibliothèque statique (`libmetamorph.a`) et d'outil CLI (`metamorph`).
+**x86-64** metamorphic engine (CFG/liveness analysis + re-encoding/relocation via **Zydis**) provided as a static C library (`libmetamorph.a`) and a CLI tool (`metamorph`).
 
-Supporte les binaires **ELF64 (`x86_64`)** (Linux), **Mach-O 64 (`x86_64`)** (macOS) ainsi que les buffers de code machine brut en mémoire.
+Supports **ELF64 (`x86_64`)** (Linux), **Mach-O 64 (`x86_64`)** (macOS, including Universal/Fat binaries), and raw machine-code buffers in memory.
 
-## Passes de mutation
+## Mutation Passes
 
-1. **Register Renaming** : renommage intra-bloc et inter-blocs (def-use web) des registres caller-saved avec respect de l'ABI System V AMD64 et des opérandes implicites.
-2. **Instruction Substitution** : remplacements sémantiquement équivalents (`xor` ↔ `sub`, `inc` ↔ `add 1`, `test` ↔ `or`) conditionnés à la liveness de `RFLAGS`.
-3. **Instruction Reordering** : permutation d'instructions adjacentes indépendantes (RAW/WAR/WAW, `RFLAGS`, mémoire).
-4. **Dead Code Insertion** : insertion d'opérations neutres sur des registres morts (actif uniquement sur buffer de code brut avec `fit_in_place = false` ; désactivé sur ELF64/Mach-O 64 réécrits *in-place* pour préserver la taille du binaire).
+1. **Register Renaming**: intra-block and inter-block (def-use web) renaming of caller-saved registers respecting the System V AMD64 ABI and implicit operands.
+2. **Instruction Substitution**: semantically equivalent replacements (`xor` ↔ `sub`, `inc` ↔ `add 1`, `test` ↔ `or`) gated by `RFLAGS` liveness.
+3. **Instruction Reordering**: permutation of adjacent independent instructions (RAW/WAR/WAW, `RFLAGS`, memory).
+4. **Dead Code Insertion**: insertion of neutral operations on dead registers (active only on raw code buffers with `fit_in_place = false`; disabled on ELF64/Mach-O 64 rewritten in-place to preserve binary size).
 
-> **Note sur la taille des binaires** : sur ELF64 et Mach-O 64, la réécriture s'effectue *in-place* (`fit_in_place = true`) : la taille du fichier de sortie reste identique à celle de l'entrée et chaque fonction reste dans son créneau d'origine (les fonctions qui dépassent sont annulées). Sur un buffer de code brut (`meta_mutate_code`), le code est ré-encodé et relocalisé dans un nouveau buffer `mmap` et peut grandir librement.
+> **Note on binary size**: for ELF64 and Mach-O 64 binaries, rewriting is performed *in-place* (`fit_in_place = true`): the output file size remains identical to the input and each function stays within its original slot (overflowing functions are reverted). On raw code buffers (`meta_mutate_code`), code is re-encoded and relocated into a new `mmap` buffer and can grow freely.
 
 ## Build
 
 ```sh
 git submodule update --init --recursive
-make
+make        # Builds libmetamorph.a and metamorph CLI
+make lib    # Builds only libmetamorph.a
 ```
 
-Produit `libmetamorph.a` et le binaire `metamorph` (`make clean`, `make fclean`, `make re`).
+Standard targets: `make clean`, `make fclean`, `make re`.
 
-## Utilisation CLI
+## CLI Usage
 
 ```sh
 ./metamorph <input_bin> <output_bin> [options]
 ```
 
-Options :
-- `-q`, `--quiet` : désactive tout affichage
-- `--show-cfg` / `--show-regs` / `--show-muts` / `--show-diff` : affiche respectivement le CFG initial, l'analyse registres, les traces par bloc, ou le CFG muté (diff)
-- `--log-all` / `--no-banner` : affiche toutes les sections / masque la bannière
-- `--seed <N>` : graine RNG
-- `--rate <0-100>` : intensité de mutation (défaut : 100)
-- `--stats` : affiche les métriques de mutation
-- `--no-rename`, `--no-sub`, `--no-reord`, `--no-junk` : désactive une passe spécifique
-- `-h`, `--help` : aide
+Options:
+- `-q`, `--quiet`: disable all output
+- `--show-cfg` / `--show-regs` / `--show-muts` / `--show-diff`: show initial CFG, register liveness, per-block traces, or mutated CFG diff
+- `--log-all` / `--no-banner`: show all sections / hide ASCII banner
+- `--seed <N>`: RNG seed (default: current time)
+- `--rate <0-100>`: mutation intensity percentage (default: 100)
+- `--stats`: print mutation statistics summary
+- `--no-rename`, `--no-sub`, `--no-reord`, `--no-junk`: disable a specific pass
+- `-h`, `--help`: show help
 
-## Utilisation en bibliothèque (`includes/metamorph.h`)
+## Library Usage (`includes/metamorph.h`)
 
-Lier directement avec `libmetamorph.a` (`-I includes`, Zydis est embarqué dans l'archive). Voir la [documentation complète de l'API](documentation.md).
+Link directly against `libmetamorph.a` (`-I includes`, Zydis is bundled inside the static archive). See the [full API documentation](documentation.md).
 
 ```c
 #include "metamorph.h"
@@ -50,16 +51,16 @@ opts.seed = 42;
 opts.mutation_rate = 80;
 opts.verbose = true;
 
-/* 1. Mutation d'un binaire ELF64 / Mach-O sur disque (+ stats) */
+/* 1. Mutate an ELF64 / Mach-O binary on disk (+ stats) */
 MetaStats stats;
 char err[256];
 MetaStatus st = meta_mutate_file_ex("input.elf", "output.elf", &opts, &stats, err, sizeof(err));
 
-/* 2. Mutation d'un binaire déjà chargé en mémoire */
+/* 2. Mutate an already-loaded binary buffer in memory */
 MetaResult bin_res = meta_mutate_binary_buffer(buf, buf_size, &opts);
 meta_free_result(&bin_res);
 
-/* 3. Analyse seule ou mutation d'un buffer de code x86-64 brut */
+/* 3. Analyze or mutate a raw x86-64 code buffer (executable) */
 MetaResult info = meta_analyze_code(code, code_size, &opts);
 MetaResult code_res = meta_mutate_code(code, code_size, &opts);
 // ((void (*)(void))code_res.data)();
@@ -69,6 +70,6 @@ meta_free_result(&code_res);
 ## Tests
 
 ```sh
-python3 tests/run_pipeline.py          # Programmes C (-O0/-O2, Gen-1 & Gen-2)
-python3 tests/run_system_pipeline.py   # Binaires système (echo, cat, ls, cp, mv, wc, sort)
+python3 tests/run_pipeline.py          # C test suite (-O0/-O2, Gen-1 & Gen-2)
+python3 tests/run_system_pipeline.py   # System binaries (echo, cat, ls, cp, mv, wc, sort)
 ```

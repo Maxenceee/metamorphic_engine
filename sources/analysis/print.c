@@ -15,7 +15,10 @@ print_register_mask(uint32_t mask)
 	{
 		if (mask & (1 << i))
 		{
-			if (!first) printf(", ");
+			if (!first)
+			{
+				printf(", ");
+			}
 			printf("\033[1;33m%s\033[0m", REGISTER_NAMES[i]);
 			first = false;
 		}
@@ -25,26 +28,29 @@ print_register_mask(uint32_t mask)
 void
 print_block_registers(BasicBlock* bb)
 {
-	if (!bb) return;
+	if (!bb)
+	{
+		return;
+	}
 
-	printf("\033[1;36m[Analyse Flux de Données - 0x%" PRIx64 "]\033[0m\n", bb->original_addr);
+	printf("\033[1;36m[Data-Flow Analysis - 0x%" PRIx64 "]\033[0m\n", bb->original_addr);
 
-	printf("  \033[1mGEN\033[0m  (Lus en entrée)   : ");
+	printf("  \033[1mGEN\033[0m      (Read on entry) : ");
 	print_register_mask(bb->regs_read);
 	printf("\n");
 
-	printf("  \033[1mKILL\033[0m (Écrasés dans bb) : ");
+	printf("  \033[1mKILL\033[0m     (Overwritten)   : ");
 	print_register_mask(bb->regs_write);
 	printf("\n");
 
-	printf("  \033[1;31mLIVE-IN\033[0m (Vifs en entrée)  : ");
+	printf("  \033[1;31mLIVE-IN\033[0m  (Live on entry) : ");
 	print_register_mask(bb->live_in);
 	printf("\n");
 
-	printf("  \033[1;32mLIVE-OUT\033[0m (Vifs après) : ");
+	printf("  \033[1;32mLIVE-OUT\033[0m (Live on exit)  : ");
 	print_register_mask(bb->live_out);
 	printf("\n");
-	printf("  \033[1mFLAGS\033[0m    (RFLAGS)       : R=%d W=%d | IN=%d OUT=%d\n",
+	printf("  \033[1mFLAGS\033[0m    (RFLAGS)        : R=%d W=%d | IN=%d OUT=%d\n",
 		bb->flags_read, bb->flags_write, bb->flags_live_in, bb->flags_live_out);
 	printf("------------------------------------------\n");
 }
@@ -78,11 +84,15 @@ remap_reg_for_print(ZydisRegister orig_reg, const ZydisRegister rename_map[ZYDIS
 {
 	ZydisRegister canonical = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, orig_reg);
 	if (canonical == ZYDIS_REGISTER_NONE)
+	{
 		return orig_reg;
+	}
 
 	ZydisRegister new_canon = rename_map[canonical];
 	if (new_canon == ZYDIS_REGISTER_NONE || new_canon == canonical)
+	{
 		return orig_reg;
+	}
 
 	ZydisRegisterClass reg_class = ZydisRegisterGetClass(orig_reg);
 	ZyanU8 hw_id = (ZyanU8)ZydisRegisterGetId(new_canon);
@@ -91,7 +101,9 @@ remap_reg_for_print(ZydisRegister orig_reg, const ZydisRegister rename_map[ZYDIS
 	if (reg_class == ZYDIS_REGCLASS_GPR8)
 	{
 		if (is_high8(orig_reg))
+		{
 			return orig_reg;
+		}
 		final_reg = ZydisRegisterEncode(reg_class, (hw_id >= 4) ? (hw_id + 4) : hw_id);
 	}
 	else
@@ -111,7 +123,9 @@ find_token_register(const ZydisDecodedInstruction *instr, const ZydisDecodedOper
 		{
 			const char *name = ZydisRegisterGetString(operands[i].reg.value);
 			if (name && strcmp(name, val) == 0)
+			{
 				return operands[i].reg.value;
+			}
 		}
 		else if (operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY)
 		{
@@ -119,13 +133,17 @@ find_token_register(const ZydisDecodedInstruction *instr, const ZydisDecodedOper
 			{
 				const char *name = ZydisRegisterGetString(operands[i].mem.base);
 				if (name && strcmp(name, val) == 0)
+				{
 					return operands[i].mem.base;
+				}
 			}
 			if (operands[i].mem.index != ZYDIS_REGISTER_NONE)
 			{
 				const char *name = ZydisRegisterGetString(operands[i].mem.index);
 				if (name && strcmp(name, val) == 0)
+				{
 					return operands[i].mem.index;
+				}
 			}
 		}
 	}
@@ -141,17 +159,23 @@ instr_has_reg_rename(const BasicBlock *bb, const MetaInstruction *m)
 		{
 			ZydisRegister r = m->operands[o].reg.value;
 			if (remap_reg_for_print(r, bb->rename_map) != r)
+			{
 				return true;
+			}
 		}
 		else if (m->operands[o].type == ZYDIS_OPERAND_TYPE_MEMORY)
 		{
 			if (m->operands[o].mem.base != ZYDIS_REGISTER_NONE &&
 			    m->operands[o].mem.base != ZYDIS_REGISTER_RIP &&
 			    remap_reg_for_print(m->operands[o].mem.base, bb->rename_map) != m->operands[o].mem.base)
+			{
 				return true;
+			}
 			if (m->operands[o].mem.index != ZYDIS_REGISTER_NONE &&
 			    remap_reg_for_print(m->operands[o].mem.index, bb->rename_map) != m->operands[o].mem.index)
+			{
 				return true;
+			}
 		}
 	}
 	return false;
@@ -160,12 +184,17 @@ instr_has_reg_rename(const BasicBlock *bb, const MetaInstruction *m)
 static bool
 block_has_any_mutation(const BasicBlock *bb)
 {
-	if (!bb) return false;
+	if (!bb)
+	{
+		return false;
+	}
 	for (size_t i = 0; i < bb->meta_count; i++)
 	{
 		const MetaInstruction *m = &bb->meta[i];
 		if (m->has_custom_request || m->is_junk || m->was_reordered || instr_has_reg_rename(bb, m))
+		{
 			return true;
+		}
 	}
 	return false;
 }
@@ -187,13 +216,17 @@ render_tokens(BasicBlock* bb, const ZydisDecodedInstruction* instr, const ZydisD
 		{
 			case ZYDIS_TOKEN_MNEMONIC: {
 				if (highlight_mnemonic && highlight_old)
+				{
 					printf("\033[41;37m%s\033[0m", value);
+				}
 				else if (highlight_mnemonic && highlight_new)
+				{
 					printf("\033[42;30m%s\033[0m", value);
-				else if (highlight_new)
-					printf("\033[1;37m%s\033[0m", value);
+				}
 				else
+				{
 					printf("\033[1;37m%s\033[0m", value);
+				}
 				break;
 			}
 			case ZYDIS_TOKEN_REGISTER: {
@@ -208,7 +241,6 @@ render_tokens(BasicBlock* bb, const ZydisDecodedInstruction* instr, const ZydisD
 					}
 					else if (highlight_new && orig_rename_map)
 					{
-						/* Check if this register is the destination of a rename in this block */
 						ZydisRegister cano = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, actual_reg);
 						for (int r = 0; r < ZYDIS_REGISTER_MAX_VALUE; r++)
 						{
@@ -222,11 +254,17 @@ render_tokens(BasicBlock* bb, const ZydisDecodedInstruction* instr, const ZydisD
 				}
 
 				if (reg_changed && highlight_old)
+				{
 					printf("\033[41;37m%s\033[0m", value);
+				}
 				else if (reg_changed && highlight_new)
+				{
 					printf("\033[42;30m%s\033[0m", value);
+				}
 				else
+				{
 					printf("\033[33m%s\033[0m", value);
+				}
 				break;
 			}
 			case ZYDIS_TOKEN_IMMEDIATE:
@@ -242,7 +280,9 @@ render_tokens(BasicBlock* bb, const ZydisDecodedInstruction* instr, const ZydisD
 		}
 
 		if (ZYAN_FAILED(ZydisFormatterTokenNext(&t)))
+		{
 			break;
+		}
 	}
 }
 
@@ -250,7 +290,9 @@ static void
 print_hex_bytes(const uint8_t *bytes, uint8_t len)
 {
 	for (int b = 0; b < len; b++)
+	{
 		printf("\033[90m%02X\033[0m ", bytes[b]);
+	}
 	int pad = 30 - (len * 3);
 	printf("%*s", (pad > 0 ? pad : 1), "");
 }
@@ -262,27 +304,39 @@ encode_preview_instruction(const BasicBlock *bb, const MetaInstruction *m,
 {
 	ZydisEncoderRequest req;
 	if (m->has_custom_request)
+	{
 		req = m->custom_request;
+	}
 	else if (!ZYAN_SUCCESS(ZydisEncoderDecodedInstructionToEncoderRequest(
 			&m->instr, m->operands, m->instr.operand_count_visible, &req)))
+	{
 		return false;
+	}
 
 	for (ZyanU8 i = 0; i < req.operand_count; i++)
 	{
 		if (req.operands[i].type == ZYDIS_OPERAND_TYPE_REGISTER)
+		{
 			req.operands[i].reg.value = remap_reg_for_print(req.operands[i].reg.value, bb->rename_map);
+		}
 		else if (req.operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY)
 		{
 			if (req.operands[i].mem.base != ZYDIS_REGISTER_NONE && req.operands[i].mem.base != ZYDIS_REGISTER_RIP)
+			{
 				req.operands[i].mem.base = remap_reg_for_print(req.operands[i].mem.base, bb->rename_map);
+			}
 			if (req.operands[i].mem.index != ZYDIS_REGISTER_NONE)
+			{
 				req.operands[i].mem.index = remap_reg_for_print(req.operands[i].mem.index, bb->rename_map);
+			}
 		}
 	}
 
 	ZyanUSize len = 15;
 	if (!ZYAN_SUCCESS(ZydisEncoderEncodeInstruction(&req, out_bytes, &len)))
+	{
 		return false;
+	}
 	*out_len = (uint8_t)len;
 
 	ZydisDecoder dec;
@@ -326,17 +380,19 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 		{
 			if (has_reg_rename || has_sub)
 			{
-				/* --- LIGNE ANCIENNE (-) --- */
+				/* Old instruction line (-) */
 				print_indent(depth);
 				printf("\033[31m[-] \033[36m%04" PRIx64 "\033[0m: ", current_addr);
 				print_hex_bytes(current->raw_bytes, current->length);
 				render_tokens(bb, &current->instr, current->operands, token,
 				              has_reg_rename, false, has_sub, NULL);
 				if (is_reord)
+				{
 					printf("  \033[36m; [reordered]\033[0m");
+				}
 				printf("\n");
 
-				/* --- LIGNE NOUVELLE (+) --- */
+				/* New instruction line (+) */
 				uint8_t new_bytes[15];
 				uint8_t new_len = 0;
 				ZydisDecodedInstruction new_instr;
@@ -361,20 +417,28 @@ print_block_content(ZydisFormatter* formatter, BasicBlock* bb, size_t depth)
 					              false, true, has_sub, bb->rename_map);
 				}
 				if (has_sub)
+				{
 					printf("  \033[32m; [sub]\033[0m");
+				}
 			}
 			else
 			{
-				/* --- AFFICHAGE NORMAL / REORDERED --- */
+				/* Normal / reordered instruction line */
 				print_indent(depth);
 				if (is_reord)
+				{
 					printf("\033[36m[~] %04" PRIx64 "\033[0m: ", current_addr);
+				}
 				else
+				{
 					printf("|   \033[36m%04" PRIx64 "\033[0m: ", current_addr);
+				}
 				print_hex_bytes(current->raw_bytes, current->length);
 				render_tokens(bb, &current->instr, current->operands, token, false, false, false, NULL);
 				if (is_reord)
+				{
 					printf("  \033[36m; [reordered]\033[0m");
+				}
 			}
 		}
 		else
@@ -397,7 +461,10 @@ static void
 print_graph_visual(Vector* cache, ZydisFormatter* formatter, BasicBlock* bb,
                    size_t depth, char* label, bool mutated_view)
 {
-	if (!bb) return;
+	if (!bb)
+	{
+		return;
+	}
 
 	if (vector_find(cache, cmp_basic_block, bb) != NULL)
 	{
@@ -416,13 +483,19 @@ print_graph_visual(Vector* cache, ZydisFormatter* formatter, BasicBlock* bb,
 	       label, bb->original_addr, bb->meta_count);
 
 	if (bb->is_target_loop_back || bb->is_fallthrough_loop_back)
+	{
 		printf(" \033[1;31m(LOOP BACK)\033[0m");
+	}
 	if (mutated_view && !has_mut)
+	{
 		printf(" \033[90m(unchanged)\033[0m");
+	}
 	printf("\n");
 
 	if (!mutated_view || has_mut)
+	{
 		print_block_content(formatter, bb, depth);
+	}
 
 	if (bb->target)
 	{
@@ -434,16 +507,24 @@ print_graph_visual(Vector* cache, ZydisFormatter* formatter, BasicBlock* bb,
 		{
 			ZyanU32 last_mnemonic = bb->meta[bb->meta_count - 1].instr.mnemonic;
 			if (last_mnemonic == ZYDIS_MNEMONIC_CALL)
+			{
 				target_label = "CALL TARGET";
+			}
 			else if (bb->fallthrough)
+			{
 				target_label = "JUMP (TRUE)";
+			}
 		}
 
 		char final_label[256];
 		if (bb->is_target_loop_back)
+		{
 			snprintf(final_label, sizeof(final_label), "%s [LOOP BACK]", target_label);
+		}
 		else
+		{
 			snprintf(final_label, sizeof(final_label), "%s", target_label);
+		}
 
 		print_graph_visual(cache, formatter, bb->target, depth + 1, final_label, mutated_view);
 	}
@@ -458,7 +539,9 @@ print_graph_visual(Vector* cache, ZydisFormatter* formatter, BasicBlock* bb,
 		{
 			ZyanU32 last_mnemonic = bb->meta[bb->meta_count - 1].instr.mnemonic;
 			if (bb->target && last_mnemonic != ZYDIS_MNEMONIC_CALL)
+			{
 				ft_label = "JUMP (FALSE)";
+			}
 		}
 
 		print_graph_visual(cache, formatter, bb->fallthrough, depth, ft_label, mutated_view);
@@ -484,16 +567,27 @@ print_mutated_cfg(ZydisFormatter* formatter, BasicBlock* bb, char* label)
 void
 __print_graph_registers(Vector* visited, BasicBlock* bb)
 {
-	if (!bb) return;
+	if (!bb)
+	{
+		return;
+	}
 
 	if (vector_find(visited, cmp_basic_block, bb) != NULL)
+	{
 		return;
+	}
 	vector_push_back(visited, bb);
 
 	print_block_registers(bb);
 
-	if (bb->target) __print_graph_registers(visited, bb->target);
-	if (bb->fallthrough) __print_graph_registers(visited, bb->fallthrough);
+	if (bb->target)
+	{
+		__print_graph_registers(visited, bb->target);
+	}
+	if (bb->fallthrough)
+	{
+		__print_graph_registers(visited, bb->fallthrough);
+	}
 }
 
 void

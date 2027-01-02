@@ -18,7 +18,9 @@ read_uleb128(const uint8_t **p, const uint8_t *end)
 		(*p)++;
 		result |= (uint64_t)(byte & 0x7f) << shift;
 		if ((byte & 0x80) == 0)
+		{
 			break;
+		}
 		shift += 7;
 	}
 	return result;
@@ -30,16 +32,22 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 {
 	if (!file_buf || file_size < sizeof(struct mach_header_64))
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "File too small to be Mach-O 64");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "File too small to be Mach-O 64");
+		}
 		return META_ERR_PARSE;
 	}
 
 	struct mach_header_64 *hdr = (struct mach_header_64*)file_buf;
 	if (hdr->magic != MH_MAGIC_64 || hdr->cputype != CPU_TYPE_X86_64)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size,
-		                      "Unsupported binary (expected Mach-O 64-bit x86_64, got magic=0x%x cputype=0x%x)",
-		                      hdr->magic, hdr->cputype);
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size,
+			         "Unsupported binary (expected Mach-O 64-bit x86_64, got magic=0x%x cputype=0x%x)",
+			         hdr->magic, hdr->cputype);
+		}
 		return META_ERR_UNSUPPORTED_FORMAT;
 	}
 
@@ -59,7 +67,9 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	for (uint32_t i = 0; i < hdr->ncmds; i++)
 	{
 		if (cmd_ptr + sizeof(struct load_command) > file_buf + file_size)
+		{
 			break;
+		}
 
 		struct load_command *lc = (struct load_command*)cmd_ptr;
 		if (lc->cmd == LC_SEGMENT_64)
@@ -100,7 +110,10 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 
 	if (!found_text || text_fileoff + text_size > file_size || text_size == 0)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Could not locate valid __TEXT,__text section");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Could not locate valid __TEXT,__text section");
+		}
 		return META_ERR_PARSE;
 	}
 
@@ -108,12 +121,16 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	size_t entry_count = 0;
 	ZyanU64 *entries = malloc(sizeof(ZyanU64) * entry_cap);
 	if (!entries)
+	{
 		return META_ERR_OUT_OF_MEMORY;
+	}
 
 	uint64_t text_rel_in_seg = text_fileoff - text_seg_fileoff;
 
 	if (found_main && main_entryoff >= text_rel_in_seg && main_entryoff < text_rel_in_seg + text_size)
+	{
 		entries[entry_count++] = main_entryoff - text_rel_in_seg;
+	}
 
 	if (func_starts_off > 0 && func_starts_off + func_starts_size <= file_size)
 	{
@@ -123,14 +140,23 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 		while (p < end)
 		{
 			uint64_t delta = read_uleb128(&p, end);
-			if (delta == 0) break;
+			if (delta == 0)
+			{
+				break;
+			}
 			cur_off += delta;
 			if (cur_off >= text_rel_in_seg && cur_off < text_rel_in_seg + text_size)
 			{
 				uint64_t rel = cur_off - text_rel_in_seg;
 				bool dup = false;
 				for (size_t k = 0; k < entry_count; k++)
-					if (entries[k] == rel) { dup = true; break; }
+				{
+					if (entries[k] == rel)
+					{
+						dup = true;
+						break;
+					}
+				}
 				if (!dup)
 				{
 					if (entry_count >= entry_cap)
@@ -145,11 +171,15 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 	}
 
 	if (entry_count == 0)
+	{
 		entries[entry_count++] = 0;
+	}
 
 	if (opts && opts->verbose && (opts->log_flags & META_LOG_SUMMARY))
+	{
 		printf("[*] Mach-O __text: vmaddr=0x%" PRIx64 " fileoff=0x%" PRIx64 " size=%" PRIu64 " bytes (%zu functions)\n",
 		       text_vmaddr, text_fileoff, text_size, entry_count);
+	}
 
 	MetaOptions local_opts = opts ? *opts : meta_default_options();
 	local_opts.fit_in_place = true;
@@ -162,13 +192,18 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
 
 	if (!mutated.code || mutated.size != text_size)
 	{
-		if (err_buf) snprintf(err_buf, err_buf_size, "Code mutation failed for Mach-O __text");
+		if (err_buf)
+		{
+			snprintf(err_buf, err_buf_size, "Code mutation failed for Mach-O __text");
+		}
 		free(mutated.code);
 		return META_ERR_MUTATION_FAILED;
 	}
 
 	if (stats_out)
+	{
 		*stats_out = mutated.stats;
+	}
 
 	memcpy(file_buf + text_fileoff, mutated.code, text_size);
 	free(mutated.code);
@@ -180,7 +215,10 @@ rewrite_macho_buffer(uint8_t *file_buf, size_t file_size, const MetaOptions *opt
                      MetaStats *stats_out, char *err_buf, size_t err_buf_size)
 {
 	(void)file_buf; (void)file_size; (void)opts; (void)stats_out;
-	if (err_buf) snprintf(err_buf, err_buf_size, "Mach-O rewriting is only supported on macOS hosts");
+	if (err_buf)
+	{
+		snprintf(err_buf, err_buf_size, "Mach-O rewriting is only supported on macOS hosts");
+	}
 	return META_ERR_UNSUPPORTED_FORMAT;
 }
 #endif /* __APPLE__ */
